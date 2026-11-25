@@ -15,7 +15,7 @@ Lire dans l’ordre
 Démarrer la session principale
 
 - zz.sh (doc/scripts.md#zzsh) — vérifier les ateliers fermés, actualiser master, relancer Docker et ouvrir Codex, le shell Docker, l’audit d’intégration et le rapport automatique des tâches.
-- Rapport opérationnel des tâches (doc/workflow.md#rapport-operationnel-des-taches) — repérer les annonces manquantes avec l’audit d’intégration et les échanges Incwo, puis vérifier la présence du code du correctif sur dev et en production.
+- Rapport opérationnel des tâches (doc/workflow.md#rapport-operationnel-des-taches) — analyser d’abord les mails ouverts ou non lus hors filtres, puis présenter les actions et les tâches selon la priorité Scrum.
 
 Rejoindre et gérer les ateliers
 
@@ -139,7 +139,7 @@ Sans worktree rattaché, change_branch.sh 1234_ma_tache bascule sur la branche l
 
 Avec un worktree déjà rattaché, change_branch.sh 1234_ma_tache conserve le parcours suivant : contrôles d’inactivité et de propreté, actualisation en avance rapide de la branche principale, véritable cd dans le terminal appelant, puis fusion dans la branche de tâche. Un refus préalable conserve le dossier initial ; un conflit laisse le terminal dans le worktree cible. La fonction Bash est obligatoire pour ce déplacement.
 
-Le rapport automatique des tâches présente les annonces à faire avant les cinq prochaines actions, puis les catégories « Mon intervention », « En attente de réponse » et « En attente ». La priorité du Scrum précède le tri par dates. Les annonces sont limitées aux tâches avec une intervention de moins d’un mois ou un dernier commit de moins de sept jours, et leurs tâches sont exclues des cinq actions. Voir les règles du rapport (doc/workflow.md#rapport-operationnel-des-taches).
+Le rapport automatique des tâches commence par Analyse des mails : messages ouverts dans Thunderbird ou non lus, hors règles actives de sortie de l’INBOX, regroupés par sujet avec lien vers la tâche et action attendue. Viennent ensuite les cinq prochaines actions, les changements et les catégories de tâches, selon la priorité Scrum. Les informations déjà suivies dans le terminal merge_to_master ne sont plus répétées dans les sections. Voir les règles du rapport (doc/workflow.md#rapport-operationnel-des-taches).
 
 desc_git.sh <tâche> produit le rapport Git dans le dossier de documentation central, même sans worktree rattaché : il lit la branche locale ou, à défaut, sa référence distante déjà connue. Sans argument, desc_git.sh décrit le worktree courant. Le rapport commence par les fichiers modifiés, puis détaille les commits dont le sujet commence par le nom exact de la tâche, y compris ceux déjà intégrés dans la branche principale. La commande ne change pas de branche et ne crée pas de worktree.
 
