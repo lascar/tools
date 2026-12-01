@@ -44,6 +44,21 @@ WT_TERMINAL_PROFILE_TITLE=&#x27;${APPLICATION}/master&#x27;
 <p><strong>La clé `HOME` du profil ne modifie pas le `$HOME` du système ou du terminal.</strong> Les préférences du shell, les clés SSH et les paramètres des autres programmes gardent leur emplacement habituel. Le <code>.env</code> ne doit donc jamais être chargé avec <code>source</code>. <code>PASSWORD</code> est lu littéralement et ne subit aucune de ces substitutions.</p>
 <p>Les anciens profils avec des chemins et noms explicites continuent de fonctionner. Si <code>HOME</code> n’est pas défini, son marqueur utilise le répertoire personnel du processus. <code>APPLICATION</code> doit être défini pour utiliser son marqueur ; il sert également de nom de projet lorsque <code>WT_PROJECT_NAME</code> est absent. Les valeurs <code>WT_*</code> explicitement configurées continuent de primer : les projets Docker et volumes existants ne sont pas renommés automatiquement.</p>
 <p><code>zz.sh</code> retrouve les outils depuis son propre emplacement, lit <code>WT_MAIN_ROOT</code> et utilise <code>WT_PROJECT_NAME</code> pour les titres des onglets. Il conserve son exigence de branche <code>master</code> et ses actions habituelles ; modifier le profil ne le lance pas.</p>
+<h2 id="consignes-personnelles-du-rapport-des-taches">Consignes personnelles du rapport des tâches</h2>
+<p>La génération du rapport par <code>zz.sh</code> nécessite que le <code>.env</code> des outils soit renseigné :</p>
+<pre><code>WT_REPORT_PROMPT=doc/build_rapport_taches.txt
+</code></pre>
+<p>Cette variable indique le chemin du fichier de consignes personnel, relatif à <code>WT_MAIN_ROOT</code> ou absolu. Les espaces sont acceptés avec des guillemets. Le fichier doit exister et être lisible ; il reste hors du dépôt tools. Sans valeur, avec une valeur vide ou un fichier illisible, <code>zz.sh</code> s’arrête avant le pull et les actions Docker. L’onglet rapport revérifie ce réglage à son démarrage. <code>zz.sh --no-report</code> ne demande ni ce paramètre ni ce fichier. Le contrôle général <code>--check</code> ne vérifie pas ce prérequis facultatif ; utilise <code>python3 doc/tools/_wt_config.py --report-prompt</code> depuis le projet pour le vérifier.</p>
+<p>Exemple court de fichier <code>build_rapport_taches.txt</code>, à compléter selon ton compte et ton Scrum :</p>
+<pre><code>Lis AGENTS.md puis les consignes personnelles du projet et reprends le journal central.
+Avant toute collecte, vérifie la branche et git status, puis lance git fetch origin.
+Si le fetch échoue, signale le blocage et ne lance pas la revue.
+Analyse mes tâches Incwo ouvertes et les derniers échanges ; respecte la priorité de mon Scrum.
+Vérifie l’intégration avec l’audit merge_to_master.sh et son option --no-fetch.
+Génère doc/rapport_taches.html avec les actions, blocages et retours attendus.
+Ne modifie ni le code ni les statuts ; actualise le journal et ouvre le rapport dans Firefox.
+</code></pre>
+<p>Le prompt complet précise notamment le compte, le Scrum, les règles de classement et les accès nécessaires. Cet exemple ne remplace pas ces consignes personnelles. Voir le <a href="../doc/workflow.html#rapport-operationnel-des-taches">workflow du rapport</a>.</p>
 <h2 id="serveur-et-console-sans-dependance-au-framework">Serveur et console sans dépendance au framework</h2>
 <pre><code>WT_MODES=&#x27;{&quot;http&quot;:&quot;web_http&quot;}&#x27;
 WT_DEFAULT_MODE=http

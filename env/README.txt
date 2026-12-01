@@ -37,6 +37,26 @@ Les anciens profils avec des chemins et noms explicites continuent de fonctionne
 
 zz.sh retrouve les outils depuis son propre emplacement, lit WT_MAIN_ROOT et utilise WT_PROJECT_NAME pour les titres des onglets. Il conserve son exigence de branche master et ses actions habituelles ; modifier le profil ne le lance pas.
 
+Consignes personnelles du rapport des tâches
+
+La génération du rapport par zz.sh nécessite que le .env des outils soit renseigné :
+
+WT_REPORT_PROMPT=doc/build_rapport_taches.txt
+
+Cette variable indique le chemin du fichier de consignes personnel, relatif à WT_MAIN_ROOT ou absolu. Les espaces sont acceptés avec des guillemets. Le fichier doit exister et être lisible ; il reste hors du dépôt tools. Sans valeur, avec une valeur vide ou un fichier illisible, zz.sh s’arrête avant le pull et les actions Docker. L’onglet rapport revérifie ce réglage à son démarrage. zz.sh --no-report ne demande ni ce paramètre ni ce fichier. Le contrôle général --check ne vérifie pas ce prérequis facultatif ; utilise python3 doc/tools/_wt_config.py --report-prompt depuis le projet pour le vérifier.
+
+Exemple court de fichier build_rapport_taches.txt, à compléter selon ton compte et ton Scrum :
+
+Lis AGENTS.md puis les consignes personnelles du projet et reprends le journal central.
+Avant toute collecte, vérifie la branche et git status, puis lance git fetch origin.
+Si le fetch échoue, signale le blocage et ne lance pas la revue.
+Analyse mes tâches Incwo ouvertes et les derniers échanges ; respecte la priorité de mon Scrum.
+Vérifie l’intégration avec l’audit merge_to_master.sh et son option --no-fetch.
+Génère doc/rapport_taches.html avec les actions, blocages et retours attendus.
+Ne modifie ni le code ni les statuts ; actualise le journal et ouvre le rapport dans Firefox.
+
+Le prompt complet précise notamment le compte, le Scrum, les règles de classement et les accès nécessaires. Cet exemple ne remplace pas ces consignes personnelles. Voir le workflow du rapport (../doc/workflow.md#rapport-operationnel-des-taches).
+
 Serveur et console sans dépendance au framework
 
 WT_MODES='{"http":"web_http"}'

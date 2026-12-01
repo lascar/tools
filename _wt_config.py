@@ -86,6 +86,16 @@ def configured_path(name, base=TOOLS, default=None):
     return (raw if raw.is_absolute() else base / raw).resolve()
 
 
+def report_prompt():
+    # Le rapport est facultatif : ne valider son fichier que pour ce lancement.
+    if not setting('REPORT_PROMPT', '').strip():
+        raise ValueError('Renseigne WT_REPORT_PROMPT dans le .env des outils pour générer le rapport.')
+    path = configured_path('REPORT_PROMPT', base=configured_path('MAIN_ROOT'))
+    if not path.is_file() or not os.access(str(path), os.R_OK):
+        raise ValueError('WT_REPORT_PROMPT doit désigner un fichier de consignes lisible.')
+    return path
+
+
 PROJECT_NAME = setting('PROJECT_NAME', CONFIG_APPLICATION or None)
 BASE_BRANCH = setting('BASE_BRANCH', 'main')
 REMOTE = setting('REMOTE', 'origin')
@@ -199,6 +209,7 @@ if __name__ == '__main__':
     parser.add_argument('--session-env', choices=('SHELL_CLOSE', 'VIM_SESSION', 'VIM_CLOSE', 'VIM_REFUSED'), help='Lire une variable de session, avec les préfixes historiques configurés')
     parser.add_argument('--main-root', action='store_true', help='Afficher uniquement le chemin physique du dépôt principal')
     parser.add_argument('--project-name', action='store_true', help='Afficher uniquement le nom de l’application configurée')
+    parser.add_argument('--report-prompt', action='store_true', help='Valider et afficher le chemin des consignes du rapport')
     args = parser.parse_args()
     if args.session_env:
         prefixes = ['WT'] + setting_json('LEGACY_ENV_PREFIXES', [])
@@ -207,5 +218,7 @@ if __name__ == '__main__':
         print(configured_path('MAIN_ROOT'))
     elif args.project_name:
         print(PROJECT_NAME)
+    elif args.report_prompt:
+        print(report_prompt())
     else:
         print('Configuration worktree valide.')

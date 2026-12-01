@@ -14,6 +14,38 @@ import _wt_config as config
 
 
 class ConfigTests(unittest.TestCase):
+    def test_report_prompt_requires_explicit_readable_file_only_when_requested(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            prompt = root / 'personal notes' / 'build_rapport_taches.txt'
+            prompt.parent.mkdir()
+            prompt.write_text('Instructions personnelles')
+            profile = root / '.env'
+            profile.write_text((TOOLS / '.env.example').read_text().replace(
+                'WT_REPORT_PROMPT=doc/build_rapport_taches.txt\n', ''))
+            env = {key: value for key, value in os.environ.items() if not key.startswith('WT_')}
+            env.update(WT_CONFIG_FILE=str(profile), WT_MAIN_ROOT=str(root))
+
+            def invoke(option):
+                return subprocess.run([sys.executable, str(TOOLS / '_wt_config.py'), option],
+                                      env=env, capture_output=True, text=True, timeout=10)
+
+            # Un profil sans rapport doit rester utilisable pour les autres outils.
+            self.assertEqual(invoke('--check').returncode, 0)
+            for value in (None, '', 'missing.txt', 'personal notes'):
+                if value is None:
+                    env.pop('WT_REPORT_PROMPT', None)
+                else:
+                    env['WT_REPORT_PROMPT'] = value
+                result = invoke('--report-prompt')
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn('WT_REPORT_PROMPT', result.stderr)
+            for value in ('personal notes/build_rapport_taches.txt', str(prompt)):
+                env['WT_REPORT_PROMPT'] = value
+                result = invoke('--report-prompt')
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(result.stdout.strip(), str(prompt))
+
     def test_aliases_expand_without_changing_system_home_or_running_shell(self):
         system_home = os.environ.get('HOME')
         with patch.object(config, 'CONFIG_HOME', '/tmp/configured home'), \

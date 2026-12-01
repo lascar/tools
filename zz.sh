@@ -38,16 +38,16 @@ if [[ ${1:-} == --_tab ]]; then
             ' bash "$project_dir"
             ;;
         report)
-            [[ -r "$project_dir/doc/build_rapport_taches.txt" ]] || fail 'Prompt du rapport introuvable : doc/build_rapport_taches.txt'
+            report_prompt=$(python3 "$tools_dir/_wt_config.py" --report-prompt)
             # Un lancement sans resume ni fork cree une session dediee au rapport.
             # Le shell interactif charge NVM comme dans l'onglet Codex principal.
             exec bash -ic '
                 codex --add-dir "$1/doc" --add-dir "$1/sessions_codex" \
-                    "Cette nouvelle session est exclusivement consacrée au rapport de mes tâches Incwo. Lis et exécute les instructions de $1/doc/build_rapport_taches.txt."
+                    "Cette nouvelle session est exclusivement consacrée au rapport de mes tâches Incwo. Lis et exécute les instructions de $2."
                 result=$?
                 if (( result != 0 )); then printf "Rapport Codex terminé avec le code %s.\n" "$result" >&2; fi
                 exec bash -i
-            ' bash "$project_dir"
+            ' bash "$project_dir" "$report_prompt"
             ;;
         console|server)
             result=0
@@ -90,7 +90,7 @@ for binary in git python3 docker gnome-terminal; do
     command -v "$binary" >/dev/null || fail "Commande introuvable : $binary"
 done
 if [[ $report_enabled == true ]]; then
-    [[ -r "$project_dir/doc/build_rapport_taches.txt" ]] || fail 'Prompt du rapport introuvable : doc/build_rapport_taches.txt'
+    python3 "$tools_dir/_wt_config.py" --report-prompt >/dev/null
 fi
 [[ -n ${DISPLAY:-}${WAYLAND_DISPLAY:-} ]] || fail 'Une session graphique est nécessaire.'
 
