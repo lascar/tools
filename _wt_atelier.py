@@ -58,18 +58,43 @@ def terminal_target(root):
     if (not alive(record) or record.get('generation') != state.get('generation') or
             record.get('worktree') != str(root)):
         raise ToolError('Aucun onglet Codex ouvert pour %s.' % root.name)
+    env = terminal_environment(record)
+    identifier = str(uuid.UUID(env['GNOME_TERMINAL_SCREEN'].rsplit('/', 1)[-1].replace('_', '-')))
+    return env['GNOME_TERMINAL_SERVICE'], identifier
+
+
+def terminal_environment(record):
     # Lire seulement ces deux variables ; les anciens superviseurs les ont aussi.
     try:
         env = dict(item.split(b'=', 1) for item in
                    Path('/proc/%s/environ' % record['pid']).read_bytes().split(b'\0') if b'=' in item)
         service = env[b'GNOME_TERMINAL_SERVICE'].decode()
         screen = env[b'GNOME_TERMINAL_SCREEN'].decode()
-        identifier = str(uuid.UUID(screen.rsplit('/', 1)[-1].replace('_', '-')))
+        uuid.UUID(screen.rsplit('/', 1)[-1].replace('_', '-'))
     except (OSError, KeyError, ValueError, UnicodeError) as error:
         raise ToolError('Impossible de retrouver le terminal de cet atelier : %s' % error)
     if not alive(record) or not service.startswith(':'):
         raise ToolError('Le terminal a changé pendant sa recherche ; relance la commande.')
-    return service, identifier
+    return {'GNOME_TERMINAL_SERVICE': service, 'GNOME_TERMINAL_SCREEN': screen}
+
+
+def remaining_terminal_environment(root, generation):
+    """Retrouver la fenetre de l'atelier a partir d'un autre onglet vivant."""
+    folder = directory(root)
+    for role, _ in ROLES:
+        if role == 'codex':
+            continue
+        record = read_json(folder / (role + '.json'), {})
+        if (record.get('generation') != generation or record.get('worktree') != str(root)
+                or record.get('role') != role or record.get('status') == 'closed'
+                or not alive(record)):
+            continue
+        # Un onglet peut disparaitre pendant cette recherche ; essayer les suivants.
+        try:
+            return terminal_environment(record)
+        except ToolError:
+            continue
+    return None
 
 
 def master_terminal_target():
@@ -130,16 +155,20 @@ def preflight():
 
 
 def restart_failed_codex(root):
-    """Reach peut retrouver un superviseur vivant dont Codex a deja echoue."""
+    """Retrouver Codex apres un echec ou la disparition de son superviseur."""
     folder = directory(root)
     def failed(record):
         return (record.get('status') == 'error' or
                 (record.get('status') == 'ready' and bool(record.get('exit_code'))))
-    if not failed(read_json(folder / 'codex.json', {})):
+    def needs_restart(record):
+        # Un onglet ferme brutalement peut laisser son ancien statut running.
+        # Les autres onglets vivants ne doivent pas empecher sa reouverture.
+        return bool(record) and (failed(record) or not alive(record))
+    if not needs_restart(read_json(folder / 'codex.json', {})):
         return False
     with locked(folder / 'atelier.lock'):
         record = read_json(folder / 'codex.json', {})
-        if not failed(record) or alive(record, 'child_'):
+        if not needs_restart(record) or alive(record, 'child_'):
             return False
         state = read_json(folder / 'atelier.json', {})
         generation = state.get('generation')
@@ -174,9 +203,15 @@ def restart_failed_codex(root):
         task = context(root, task=True)[2]
         command = [sys.executable, str(TOOLS / 'worktree_tools.py'), '_tab',
                    str(root), 'codex', generation]
-        print('Relance de Codex après son échec dans %s…' % task, flush=True)
-        run(['gnome-terminal', '--window', '--profile', profile, '--title', task,
-             '--working-directory', str(root), '--command', shlex.join(command)])
+        print('Réouverture de l’onglet Codex dans %s…' % task, flush=True)
+        terminal_env = remaining_terminal_environment(root, generation)
+        env = os.environ.copy()
+        if terminal_env:
+            # Cibler l'atelier, meme si reach est appele depuis le terminal master.
+            env.update(terminal_env)
+        run(['gnome-terminal', '--tab' if terminal_env else '--window',
+             '--profile', profile, '--title', task, '--working-directory', str(root),
+             '--command', shlex.join(command)], env=env)
         deadline = time.monotonic() + 10
         while time.monotonic() < deadline:
             current = read_json(folder / 'codex.json', {})

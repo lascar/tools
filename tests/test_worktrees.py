@@ -1176,7 +1176,7 @@ class WorktreeTests(unittest.TestCase):
 
     def test_failed_codex_restarts_only_inactive_supervisor_without_git_or_docker(self):
         child, folder, record = self.failed_codex_supervisor()
-        def new_terminal(args):
+        def new_terminal(args, **kwargs):
             self.assertEqual(args[0], 'gnome-terminal')
             self.assertIn('_tab', args[-1])
             self.assertIn('codex', args[-1])
@@ -1200,6 +1200,55 @@ class WorktreeTests(unittest.TestCase):
             self.assertFalse(atelier.restart_failed_codex(self.root))
         self.assertIsNone(child.poll())
         launch.assert_not_called()
+
+    def test_reach_reopens_missing_codex_with_stale_running_status(self):
+        child, folder, record = self.failed_codex_supervisor()
+        child.terminate()
+        child.wait(timeout=3)
+        record.update(status='running', exit_code=None)
+        c.atomic(folder / 'codex.json', record)
+        # Un autre onglet maintient l'atelier ouvert ; seul Codex est recree.
+        c.atomic(folder / 'vim.json', dict(record, role='vim', pid=os.getpid(),
+                 start=atelier.identity(os.getpid())))
+        terminal_env = {'GNOME_TERMINAL_SERVICE': ':1.234',
+                        'GNOME_TERMINAL_SCREEN': '/org/gnome/Terminal/screen/fixture'}
+        def new_terminal(args, **kwargs):
+            self.assertIn('--tab', args)
+            self.assertNotIn('--window', args)
+            for key, value in terminal_env.items():
+                self.assertEqual(kwargs['env'][key], value)
+            self.assertIn('codex', args[-1])
+            c.atomic(folder / 'codex.json', dict(record, pid=os.getpid(),
+                     start=atelier.identity(os.getpid())))
+        with patch.object(atelier, 'preflight'), \
+                patch.object(atelier, 'terminal_profile', return_value='test-profile'), \
+                patch.object(sessions, 'codex_command', return_value=['codex']), \
+                patch.object(atelier, 'terminal_environment', return_value=terminal_env), \
+                patch.object(atelier, 'run', side_effect=new_terminal) as launch, \
+                patch.object(cli, 'update_from_master') as update, \
+                patch.object(sessions, 'prepare') as prepare, \
+                patch.object(docker, 'activate') as activate, \
+                patch.object(atelier, 'worktree_switch') as switch:
+            self.reach('1234_réglage')
+        launch.assert_called_once()
+        for operation in (update, prepare, activate, switch):
+            operation.assert_not_called()
+
+    def test_remaining_terminal_ignores_stale_and_foreign_tabs(self):
+        folder = atelier.directory(self.root)
+        record = {'pid': os.getpid(), 'start': atelier.identity(os.getpid()),
+                  'worktree': str(self.root), 'generation': 'current', 'status': 'running'}
+        c.atomic(folder / 'console.json', dict(record, role='console', generation='old'))
+        c.atomic(folder / 'server.json', dict(record, role='server', worktree='/other'))
+        c.atomic(folder / 'vim.json', dict(record, role='vim', status='closed'))
+        with patch.object(atelier, 'terminal_environment') as terminal:
+            self.assertIsNone(atelier.remaining_terminal_environment(self.root, 'current'))
+        terminal.assert_not_called()
+        c.atomic(folder / 'vim_doc.json', dict(record, role='vim_doc'))
+        with patch.object(atelier, 'terminal_environment', return_value={'terminal': 'found'}) as terminal:
+            self.assertEqual(atelier.remaining_terminal_environment(self.root, 'current'),
+                             {'terminal': 'found'})
+        self.assertEqual(terminal.call_args.args[0]['role'], 'vim_doc')
 
     def test_reach_refuses_occupied_destination_without_creating_branch(self):
         (self.main.parent / 'project-2345_nouveau').mkdir()
