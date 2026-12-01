@@ -44,6 +44,8 @@ Le prompt personnel indiqué par `WT_REPORT_PROMPT` dans le `.env` des outils es
 
 Configure `WT_REPORT_PROMPT` avant de lancer le rapport : voir le [prérequis `.env` et l’exemple court de build_rapport_taches.txt](../env/README.md#consignes-personnelles-du-rapport-des-taches).
 
+Les liens du rapport vers une autre page ou un fichier (tâches Incwo, tickets, worktrees et autres ressources) s’ouvrent dans un nouvel onglet avec `target="_blank"` et `rel="noopener noreferrer"`. Les ancres internes (`href` commençant par `#`), notamment les liens de l’index, restent dans l’onglet courant. Vérifier ces attributs avant livraison.
+
 Après l’en-tête et l’index, les sections suivent cet ordre, également repris dans la navigation :
 
 1. **Analyse des mails**.

@@ -60,6 +60,8 @@ Si le fetch échoue, signale le blocage et ne lance pas la revue.
 Analyse mes tâches Incwo ouvertes et les derniers échanges ; respecte la priorité de mon Scrum.
 Vérifie l’intégration avec l’audit merge_to_master.sh et son option --no-fetch.
 Génère doc/rapport_taches.html avec les actions, blocages et retours attendus.
+Ouvre les liens vers les pages et fichiers dans un nouvel onglet (target="_blank", rel="noopener noreferrer").
+Garde les ancres internes de l’index dans l’onglet courant.
 Ne modifie ni le code ni les statuts ; actualise le journal et ouvre le rapport dans Firefox.
 ```
 
