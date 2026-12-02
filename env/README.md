@@ -62,6 +62,10 @@ Vérifie l’intégration avec l’audit merge_to_master.sh et son option --no-f
 Génère doc/rapport_taches.html avec les actions, blocages et retours attendus.
 Ouvre les liens vers les pages et fichiers dans un nouvel onglet (target="_blank", rel="noopener noreferrer").
 Garde les ancres internes de l’index dans l’onglet courant.
+Ajoute en haut à droite de chaque carte les cases indépendantes Vu et Fait.
+Synchronise le cochage et le décochage entre les cartes du même ID de tâche.
+Mémorise ce suivi personnel dans le navigateur, sans modifier les statuts Incwo.
+Signale un stockage indisponible et conserve la synchronisation entre cartes.
 Ne modifie ni le code ni les statuts ; actualise le journal et ouvre le rapport dans Firefox.
 ```
 
