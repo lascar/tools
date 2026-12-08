@@ -827,7 +827,7 @@ def close(root):
                 if os.getpid() in children:
                     caller_roles.add(role)
                     extra_shells.append({'pid': record['child_pid'], 'start': record['child_start']})
-        journal = MAIN / setting('JOURNAL_DIR', 'sessions_codex') / (task + '.jsont')
+        journal = MAIN / setting('JOURNAL_DIR', 'sessions_codex') / (journal_task(branch) + '.jsont')
         with locked(str(journal) + '.lock'):
             data = read_json(journal)
             if not data or data.get('branch') != branch or not isinstance(data.get('messages'), list):

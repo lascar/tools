@@ -58,9 +58,12 @@ def context(path=None, task=False, allow_main=False):
     branch = value(root, 'branch', '--show-current')
     if not branch:
         raise ToolError('HEAD détachée : choisis un worktree de tâche.')
-    if task and ((root == MAIN and not allow_main) or not branch.startswith((FEATURE_PREFIX, TICKET_PREFIX))):
+    prefixes = (FEATURE_PREFIX, TICKET_PREFIX, TEST_PREFIX)
+    if branch.startswith(TEST_PREFIX):
+        task_branch(branch)  # Verifier le nom avant de construire les chemins locaux.
+    if task and ((root == MAIN and not allow_main) or not branch.startswith(prefixes)):
         raise ToolError('Cette commande nécessite un worktree de tâche dédié, hors dépôt principal.')
-    name = branch.split('/', 1)[1] if branch.startswith((FEATURE_PREFIX, TICKET_PREFIX)) else branch
+    name = branch.split('/', 1)[1] if branch.startswith(prefixes) else branch
     if '/' in name or name in ('.', '..'):
         raise ToolError('Nom de tâche non pris en charge : %s' % name)
     return root, branch, name
@@ -68,9 +71,27 @@ def context(path=None, task=False, allow_main=False):
 
 def task_branch(name):
     name = name.removeprefix('#')
+    if name.startswith(TEST_PREFIX):
+        slug = name[len(TEST_PREFIX):]
+        # Un seul segment, sans syntaxe Git speciale ni collision avec les
+        # identifiants Incwo qui partagent les documents et sauvegardes locaux.
+        if (not re.fullmatch(r'[A-Za-z][\w.-]*', slug, re.UNICODE) or
+                slug == BASE_BRANCH or '..' in slug or slug.endswith(('.', '.lock')) or
+                re.fullmatch(r'(?:t_)?[0-9]+_[\w.-]+', slug, re.UNICODE)):
+            raise ToolError('Branche technique attendue : %s<nom>, sans sous-chemin ni identifiant Incwo.' % TEST_PREFIX)
+        return name
     if not re.fullmatch(r'(?:t_)?[0-9]+_[\w.-]+', name, re.UNICODE):
-        raise ToolError('Utilise <numéro>_<nom> (accents acceptés), ou t_<numéro>_<nom>.')
-    return (TICKET_PREFIX if name.startswith('t_') else FEATURE_PREFIX) + name
+        raise ToolError('Utilise <numéro>_<nom>, t_<numéro>_<nom> ou %s<nom>.' % TEST_PREFIX)
+    prefix = TICKET_PREFIX if name.startswith('t_') else FEATURE_PREFIX
+    return prefix + name
+
+
+def journal_task(branch):
+    # Garder le prefixe technique dans le journal central, comme le nom Git ;
+    # conserver les chemins historiques des taches et tickets existants.
+    if branch.startswith(TEST_PREFIX):
+        return task_branch(branch)
+    return branch.split('/', 1)[1]
 
 
 def key(root):

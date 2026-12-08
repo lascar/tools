@@ -12,6 +12,24 @@ Inventaire actualisé le 20 novembre 2026 : **31 commandes et 2 fichiers de supp
 - [Configuration du .env](env/README.md) — rôle et syntaxe de chaque variable, commandes du serveur et de la console.
 - [Modèle de configuration](.env.example) — exemple générique, à adapter seulement pour une nouvelle installation.
 
+## Branches techniques de test
+
+Les commandes qui acceptent un nom de tâche acceptent aussi une branche technique explicite `test/<nom>`, sans numéro Incwo. Par exemple :
+
+```bash
+doc/tools/worktree_reach.sh test/couverture-e2e
+```
+
+Si `origin/test/couverture-e2e` est déjà connue, le worktree utilise la branche locale `test/couverture-e2e` avec ce suivi distant. Une branche locale existante est réutilisée ; si aucune branche n’existe, `worktree_reach.sh` la crée depuis la base configurée, comme pour une tâche. `worktree_open.sh` exige une branche existante et `worktree_new.sh` exige une nouvelle branche. Le nom fourni ne commence pas par `origin/`.
+
+Avec le profil habituel, le dossier est `bo.facile-couverture-e2e`. Les notes, rapports Git, sauvegardes et sessions Vim utilisent `couverture-e2e` ; les sujets de commit commencent par `couverture-e2e :`. Le journal et l’alias de reprise sont centraux : `sessions_codex/test/couverture-e2e.jsont` et `sessions_codex/test/couverture-e2e.jsonl`. Les anciens chemins des tâches et tickets sont conservés.
+
+Conserve le nom complet `test/couverture-e2e` pour les commandes ciblées, notamment `worktree_switch.sh`, `worktree_close.sh`, `change_branch.sh`, `desc_git.sh`, `patch.sh`, `is_any_patch.sh`, `relance_serveur.sh`, `relance_console.sh`, `relance_docker.sh` et `worktree_remove.sh`. Depuis le worktree, `commit.sh` et `push.sh` reconnaissent le contexte ; le push vers origin vise `test/couverture-e2e`. Les contrôles d’activité, de collisions, de destination occupée et d’isolation Docker restent applicables.
+
+L’ouverture d’un atelier fermé actualise normalement sa branche distante en avance rapide, puis actualise et fusionne la branche de référence. Utilise `--no-update` avec `worktree_reach.sh` ou `worktree_open.sh` pour ouvrir sans ces opérations Git. Pour préparer seulement le dossier, ajoute `--prepare-only` ; cette option seule ne désactive pas l’actualisation.
+
+Le préfixe technique se configure avec `WT_TEST_PREFIX` (défaut `test/`), distinct des préfixes des tâches et tickets. Le nom doit commencer par une lettre ASCII et ne comporter qu’un segment : lettres, chiffres, `_`, `-` et `.`. Les sous-chemins, `..`, les fins `.` ou `.lock`, le nom de la branche de référence et les identifiants Incwo comme `t_1234_ticket` sont refusés.
+
 ## Démarrer la session principale
 
 - [zz.sh](doc/scripts.md#zzsh) — vérifier les ateliers fermés, actualiser master, relancer Docker et ouvrir Codex, le shell Docker, l’audit d’intégration et le rapport automatique des tâches.
@@ -28,7 +46,7 @@ Inventaire actualisé le 20 novembre 2026 : **31 commandes et 2 fichiers de supp
 - [worktree_close.sh](doc/scripts.md#worktree_closesh) — fermer un atelier ; sans argument depuis le principal, fermer tous les ateliers ouverts en conservant les worktrees.
 - [worktree_remove.sh](doc/scripts.md#worktree_removesh) — supprimer explicitement un worktree fermé et son dossier, sans sauvegarde.
 - [worktree_prune / worktree_prune.sh](doc/scripts.md#worktree_prunesh) — retirer les worktrees inactifs depuis 20 jours ; `--dry-run` affiche les candidats.
-- [change_branch.sh](doc/scripts.md#change_branchsh) — rejoindre un worktree inactif dans le terminal appelant, après actualisation et fusion.
+- [change_branch.sh](doc/scripts.md#change_branchsh) — rejoindre une branche locale ou un worktree inactif, après actualisation de la base et fusion.
 
 ## Sauvegarder et examiner le travail
 
@@ -141,7 +159,9 @@ Le chemin du dépôt et le nom affiché viennent du `.env` des outils : `HOME`, 
 
 Si un démarrage Docker échoue avec `all predefined address pools have been fully subnetted`, les outils nettoient automatiquement les réseaux privés inutilisés des projets d’ateliers, puis retentent le même démarrage une seule fois. Le nettoyage sélectionne les labels Compose du projet d’atelier et de son réseau privé. Docker conserve les réseaux référencés par un conteneur, même arrêté ; les réseaux du principal, les réseaux partagés, les volumes et les images sont préservés. Les autres erreurs et un second échec restent bloquants. Cette récupération couvre aussi les relances du serveur et de la console.
 
-Sans worktree rattaché, `change_branch.sh 1234_ma_tache` bascule sur la branche locale existante dans le dépôt courant, par un simple `git checkout`, sans pull ni fusion et sans créer de branche ou de worktree. Sans argument, la commande revient dans le dépôt principal et rétablit sa branche de référence si nécessaire, par un simple `git checkout`.
+Sans worktree rattaché, `change_branch.sh 1234_ma_tache` vérifie la propreté et l’inactivité des répertoires concernés, actualise la branche de référence dans le dépôt principal par `git pull --ff-only`, bascule sur la branche locale existante dans le dépôt courant puis y fusionne la référence avec `git merge --no-edit`. Dans le dépôt principal, elle passe d’abord sur la référence si nécessaire. Même si la tâche est déjà courante, elle est actualisée. Aucune branche ni aucun worktree n’est créé. Sans argument, la commande revient dans le dépôt principal et rétablit sa branche de référence si nécessaire, par un simple `git checkout`, sans pull ni fusion.
+
+Un échec du pull arrête la commande avant la fusion ; si elle a basculé le principal sur la référence, celui-ci reste sur cette branche. Un conflit de fusion conserve les fichiers en conflit sur la branche cible. Les changements non commités, opérations Git en cours et activités détectées bloquent la bascule avec argument.
 
 Avec un worktree déjà rattaché, `change_branch.sh 1234_ma_tache` conserve le parcours suivant : contrôles d’inactivité et de propreté, actualisation en avance rapide de la branche principale, véritable `cd` dans le terminal appelant, puis fusion dans la branche de tâche. Un refus préalable conserve le dossier initial ; un conflit laisse le terminal dans le worktree cible. La fonction Bash est obligatoire pour ce déplacement.
 

@@ -32,7 +32,7 @@ change_branch.sh() {
     return
   fi
   if [[ $# != 1 ]]; then
-    echo 'Usage : change_branch.sh [numéro_nom | t_numéro_nom]' >&2
+    echo 'Usage : change_branch.sh [numéro_nom | t_numéro_nom | test/nom]' >&2
     return 2
   fi
   target="$(python3 "$_worktree_tools_dir/change_branch.py" select "$1")" || return

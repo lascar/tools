@@ -29,7 +29,7 @@ def target_for(task):
 
 
 def select(task):
-    """Basculer localement si aucun autre worktree ne porte la branche."""
+    """Actualiser la base et fusionner localement sans worktree cible distinct."""
     source, current, _ = context()
     branch = task_branch(task)
     # Partager le verrou de création pour ne pas rattacher la branche ailleurs
@@ -42,13 +42,31 @@ def select(task):
             raise ToolError('Worktree verrouillé ou indisponible.')
         if rows and source != MAIN:
             return
-        if current == branch:
-            print(source)
-            return
         if git(source, 'show-ref', '--verify', '--quiet', 'refs/heads/' + branch, check=False).returncode:
             raise ToolError('Branche locale absente : %s.' % branch)
-        # Checkout ordinaire : Git refuse lui-même d'écraser le travail local.
-        run(['git', '-C', source, 'checkout', branch], stdout=sys.stderr)
+        with guarded(source):
+            if source != MAIN and context(MAIN)[1] != BASE_BRANCH:
+                raise ToolError(f'Le dépôt principal doit déjà être sur {BASE_BRANCH}.')
+            for path in sorted(set((source, MAIN))):
+                clean(path)
+                idle(path)
+            # Dans le principal, la base et la tâche partagent le même dossier.
+            # Ne jamais emporter de travail local entre ces deux branches.
+            if source == MAIN and current != BASE_BRANCH:
+                run(['git', '-C', MAIN, 'checkout', BASE_BRANCH], stdout=sys.stderr)
+            run(['git', '-C', MAIN, 'pull', '--ff-only'], stdout=sys.stderr, timeout=120)
+            for path in sorted(set((source, MAIN))):
+                clean(path)
+                idle(path)
+            if context(MAIN)[1] != BASE_BRANCH or context(source)[1] != (BASE_BRANCH if source == MAIN else current):
+                raise ToolError('Une branche a changé pendant le pull ; bascule refusée.')
+            run(['git', '-C', source, 'checkout', branch], stdout=sys.stderr)
+            clean(source)
+            # stdout est réservé au chemin renvoyé à la fonction Bash.
+            result = run(['git', '-C', source, 'merge', '--no-edit', BASE_BRANCH],
+                         stdout=sys.stderr, check=False)
+            if result.returncode:
+                raise ToolError('Fusion interrompue dans %s. Consulte git status ; aucun conflit résolu automatiquement.' % source)
         print(source)
 
 

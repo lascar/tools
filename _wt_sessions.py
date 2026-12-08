@@ -182,8 +182,8 @@ def prepare(root, new=False):
                 template = MAIN / setting('NOTES_TEMPLATE', 'doc/notes-template.txt')
                 text = template.read_text() if suffix == '_suivi.txt' and template.exists() else ''
                 dest.write_text(text.replace('<nom de la tâche>', task).replace('<num de la tâche>', task.removeprefix('t_').split('_')[0]))
-    journal = MAIN / setting('JOURNAL_DIR', 'sessions_codex') / (task + '.jsont')
-    local = root / setting('JOURNAL_DIR', 'sessions_codex') / journal.name
+    journal = MAIN / setting('JOURNAL_DIR', 'sessions_codex') / (journal_task(branch) + '.jsont')
+    local = root / setting('JOURNAL_DIR', 'sessions_codex') / (journal_task(branch) + '.jsont')
     if local.exists():
         raise ToolError('Journal local concurrent à examiner : %s' % local)
     with locked(str(journal) + '.lock', wait=True):
@@ -287,7 +287,7 @@ def codex_command(root, extra=(), new=False):
     binary = codex_binary()
     if any(a in ('-C', '--cd', '--worktree') or a.startswith(('--cd=', '-C')) for a in extra):
         raise ToolError('Le répertoire Codex est fixé au worktree ; option --cd interdite ici.')
-    alias = MAIN / setting('JOURNAL_DIR', 'sessions_codex') / (task + '.jsonl')
+    alias = MAIN / setting('JOURNAL_DIR', 'sessions_codex') / (journal_task(branch) + '.jsonl')
     args = [binary]
     resuming = False
     if not new:
@@ -298,7 +298,7 @@ def codex_command(root, extra=(), new=False):
     args += ['-C', str(root), '--add-dir', str(MAIN / setting('JOURNAL_DIR', 'sessions_codex')),
              '--add-dir', str(MAIN / setting('DOCUMENTS_DIR', 'doc')), *extra]
     args += [setting('AGENT_INSTRUCTIONS', 'Lis AGENTS.md.') + ' Reprends le journal central ' +
-             str(MAIN / setting('JOURNAL_DIR', 'sessions_codex') / (task + '.jsont')) +
+             str(MAIN / setting('JOURNAL_DIR', 'sessions_codex') / (journal_task(branch) + '.jsont')) +
              ' et tiens-le à jour. Écris les documents exclusivement dans ' +
              str(MAIN / setting('DOCUMENTS_DIR', 'doc')) +
              ' ; doc dans le worktree doit pointer vers ce dossier central. Le code et Git restent dans ce worktree.']

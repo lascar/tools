@@ -8,6 +8,10 @@ Les exemples supposent que le dossier des outils est dans le `PATH`. `<tâche>` 
 
 La racine principale, les conventions Git et les services viennent du `.env`. Les noms historiques contenant `master` restent des noms de commandes ; ils utilisent la branche principale configurée. Les patchs, archives et fichiers `.done` restent exclusivement dans WT_MAIN_ROOT/doc.
 
+## Noms de branches acceptés
+
+Les arguments de tâche acceptent `<numéro>_<nom>`, `t_<numéro>_<nom>` et le nom complet d’une branche technique `test/<nom>`, par exemple `test/couverture-e2e`. Voir les [branches techniques de test](workflow.md#branches-techniques-de-test) pour le suivi distant, les fichiers locaux et les options d’ouverture sans actualisation.
+
 ## Démarrer la session principale
 
 ### zz.sh
@@ -177,11 +181,13 @@ Conserve la branche et le journal central. Ne supprime aucune branche distante. 
 change_branch.sh [tâche]
 ```
 
-Fonction Bash à charger avec `worktree_shell.sh`. Sans worktree rattaché, bascule sur la branche locale existante dans le dépôt courant, par un simple `git checkout`, sans pull ni fusion. Ne crée ni branche ni worktree. Une branche absente localement est refusée.
+Fonction Bash à charger avec `worktree_shell.sh`. Sans worktree rattaché, contrôle la propreté et l’inactivité du dépôt courant et du principal, actualise la référence dans le principal par `git pull --ff-only`, bascule sur la branche locale existante dans le dépôt courant puis y fusionne la référence avec `git merge --no-edit`. Dans le principal, passe d’abord sur la référence si nécessaire ; depuis un autre worktree, le principal doit déjà être sur la référence. Une tâche déjà courante est également actualisée. Ne crée ni branche ni worktree. Une branche absente localement est refusée avant toute actualisation.
+
+Les changements non commités, opérations Git en cours et activités détectées bloquent ce parcours. Les contrôles sont répétés après le pull. Une erreur réseau ou une référence divergente arrête le traitement avant la bascule vers la tâche ; le principal reste sur la référence s’il y a basculé. Un conflit de fusion laisse la branche cible et ses fichiers en conflit pour résolution manuelle, sans nettoyage automatique.
 
 Sans argument, revient dans le dépôt principal sur sa branche de référence (master dans le profil personnel), sans pull ni fusion. Si le principal est sur une autre branche, effectue un simple `git checkout`.
 
-La bascule locale et le retour à la branche de référence n’inspectent ni les processus, ni Docker, ni les ateliers et ne demandent pas de sudo. Git conserve les modifications compatibles et refuse le checkout si des fichiers locaux seraient écrasés.
+Seul le retour sans argument n’inspecte ni les processus, ni Docker, ni les ateliers et ne demande pas de sudo. Git conserve alors les modifications compatibles et refuse le checkout si des fichiers locaux seraient écrasés.
 
 Avec un worktree de tâche existant, contrôle la propreté du départ, du principal et de la cible ; refuse l’activité détectée dans la cible ; actualise la branche principale par pull en avance rapide ; déplace le terminal dans la tâche puis y fusionne la base. Le principal doit déjà être sur sa branche principale. Aucun atelier ni serveur n’est lancé.
 
@@ -402,6 +408,10 @@ merge_to_master.sh [jours] [auteur] [cible] [--fetch | --no-fetch]
 Audit des commits de l’auteur durant la période, sept jours par défaut, et de leur intégration dans la cible principale. Sans auteur, utilise l’e-mail Git configuré. Signale aussi les commits des branches locales absents des références distantes connues.
 
 Actualise les références par fetch et prune par défaut. `--no-fetch` évite cet accès et utilise les références locales. Malgré son nom, ne réalise aucune fusion, aucun push ni déploiement.
+
+Le bloc « Commits des branches locales absents des références origin connues » recherche les commits de chaque branche locale qui ne sont accessibles depuis aucune référence connue du remote configuré (`origin` par défaut). Ce contrôle inclut les commits de fusion et s’applique sans filtre de période ni d’auteur, contrairement à la première partie de l’audit. Avec `--no-fetch`, son résultat dépend de la dernière actualisation des références.
+
+Par exemple, une fusion de master dans une branche de tâche, commitée localement mais jamais poussée, apparaît dans ce bloc. Ce signal indique un commit resté local ; il ne suffit pas à conclure qu’une fonctionnalité manque dans master ou en production. Pour publier ce commit, exécute `doc/tools/push.sh` depuis le worktree de la branche concernée, après vérification de son état. Une fois le push réussi et les références actualisées, le commit disparaît de ce bloc.
 
 Pour le [rapport opérationnel des tâches](workflow.md#rapport-operationnel-des-taches), utiliser une cible explicite et `--no-fetch`, par exemple depuis le worktree du projet :
 

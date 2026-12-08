@@ -10,6 +10,24 @@ Les commandes du serveur et de la console sont définies par `WT_SERVER_COMMANDS
 
 Les définitions Docker complètes viennent de `WT_COMPOSE_CONFIG` et `WT_CI_COMPOSE_CONFIG`. Leurs images, services, volumes et réseaux se règlent dans le même .env. Voir la [configuration Docker](../env/README.md#definition-docker-complete-dans-le-env).
 
+## Branches techniques de test
+
+Les commandes qui acceptent un nom de tâche acceptent aussi une branche technique explicite `test/<nom>`, sans numéro Incwo. Par exemple :
+
+```bash
+doc/tools/worktree_reach.sh test/couverture-e2e
+```
+
+Si `origin/test/couverture-e2e` est déjà connue, le worktree utilise la branche locale `test/couverture-e2e` avec ce suivi distant. Une branche locale existante est réutilisée ; si aucune branche n’existe, `worktree_reach.sh` la crée depuis la base configurée, comme pour une tâche. `worktree_open.sh` exige une branche existante et `worktree_new.sh` exige une nouvelle branche. Le nom fourni ne commence pas par `origin/`.
+
+Avec le profil habituel, le dossier est `bo.facile-couverture-e2e`. Les notes, rapports Git, sauvegardes et sessions Vim utilisent `couverture-e2e` ; les sujets de commit commencent par `couverture-e2e :`. Le journal et l’alias de reprise sont centraux : `sessions_codex/test/couverture-e2e.jsont` et `sessions_codex/test/couverture-e2e.jsonl`. Les anciens chemins des tâches et tickets sont conservés.
+
+Conserve le nom complet `test/couverture-e2e` pour les commandes ciblées, notamment `worktree_switch.sh`, `worktree_close.sh`, `change_branch.sh`, `desc_git.sh`, `patch.sh`, `is_any_patch.sh`, `relance_serveur.sh`, `relance_console.sh`, `relance_docker.sh` et `worktree_remove.sh`. Depuis le worktree, `commit.sh` et `push.sh` reconnaissent le contexte ; le push vers origin vise `test/couverture-e2e`. Les contrôles d’activité, de collisions, de destination occupée et d’isolation Docker restent applicables.
+
+L’ouverture d’un atelier fermé actualise normalement sa branche distante en avance rapide, puis actualise et fusionne la branche de référence. Utilise `--no-update` avec `worktree_reach.sh` ou `worktree_open.sh` pour ouvrir sans ces opérations Git. Pour préparer seulement le dossier, ajoute `--prepare-only` ; cette option seule ne désactive pas l’actualisation.
+
+Le préfixe technique se configure avec `WT_TEST_PREFIX` (défaut `test/`), distinct des préfixes des tâches et tickets. Le nom doit commencer par une lettre ASCII et ne comporter qu’un segment : lettres, chiffres, `_`, `-` et `.`. Les sous-chemins, `..`, les fins `.` ou `.lock`, le nom de la branche de référence et les identifiants Incwo comme `t_1234_ticket` sont refusés.
+
 ## 1. Préparer le terminal
 
 Depuis le dépôt principal, charge les fonctions Bash :
@@ -189,7 +207,7 @@ change_branch.sh 1234_ma_tache
 change_branch.sh                  # Revenir dans le dépôt principal sur sa branche de référence
 ```
 
-Si la branche locale existe sans worktree, la commande bascule directement dessus dans le dépôt courant par un simple `git checkout`, sans pull ni fusion et sans créer de branche ou de worktree. Sans argument, elle revient au dépôt principal et rétablit sa branche de référence si nécessaire, par un simple `git checkout`.
+Si la branche locale existe sans worktree, la commande contrôle la propreté et l’inactivité des répertoires concernés, actualise la référence dans le dépôt principal par `git pull --ff-only`, bascule sur la branche de tâche dans le dépôt courant puis y fusionne la référence avec `git merge --no-edit`. Dans le principal, elle passe d’abord sur la référence si nécessaire. Elle actualise aussi une tâche déjà courante, sans créer de branche ni de worktree. Un échec du pull arrête le traitement avant la fusion ; le principal reste alors sur la référence s’il y a basculé. Un conflit conserve la branche cible et ses fichiers en conflit. Sans argument, elle revient au dépôt principal et rétablit sa branche de référence si nécessaire, par un simple `git checkout`, sans pull ni fusion.
 
 Si la tâche possède déjà un worktree, la commande refuse les changements locaux et l’activité détectée dans la cible, vérifie le dépôt principal propre sur sa branche principale, y effectue le pull en avance rapide, fait `cd` vers le worktree puis y fusionne la base.
 

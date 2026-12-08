@@ -7,7 +7,7 @@ import sys
 import time
 
 import _wt_remove as removal
-from _wt_common import MAIN, ToolError, context, git, setting, task_branch, value, worktrees
+from _wt_common import MAIN, TEST_PREFIX, ToolError, context, git, setting, task_branch, journal_task, value, worktrees
 
 
 def newest(path, nested=False):
@@ -28,7 +28,7 @@ def last_activity(root, branch):
     for relative in ('HEAD', 'index', 'logs/HEAD'):
         path = admin / relative
         if path.exists(): latest = max(latest, path.stat().st_mtime)
-    task = branch.split('/', 1)[1]
+    task = journal_task(branch)
     journals = MAIN / setting('JOURNAL_DIR', 'sessions_codex')
     for suffix in ('.jsont', '.jsonl'):
         path = journals / (task + suffix)
@@ -63,7 +63,7 @@ def prune(days=20, dry_run=False):
             print('CONSERVÉ %s : worktree principal ou courant.' % root)
             continue
         try:
-            task = branch.split('/', 1)[1] if '/' in branch else ''
+            task = branch if branch.startswith(TEST_PREFIX) else branch.split('/', 1)[1] if '/' in branch else ''
             if task_branch(task) != branch:
                 raise ToolError('Branche hors convention de tâche.')
             # target vérifie aussi les chemins, associations, verrous et chemins manquants.

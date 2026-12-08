@@ -101,6 +101,7 @@ BASE_BRANCH = setting('BASE_BRANCH', 'main')
 REMOTE = setting('REMOTE', 'origin')
 FEATURE_PREFIX = setting('FEATURE_PREFIX', 'feature/')
 TICKET_PREFIX = setting('TICKET_PREFIX', 'tickets/')
+TEST_PREFIX = setting('TEST_PREFIX', 'test/')
 DEFAULT_MODE = setting('DEFAULT_MODE', 'http')
 APP_PATH = setting('CONTAINER_PATH', '/app')
 CONSOLE_SERVICE = setting('CONSOLE_SERVICE', 'console')
@@ -122,9 +123,11 @@ def validate():
     if not (1 <= MAIN_PORT <= 65535 and 1 <= PORT_START <= PORT_END <= 65535 and
             1 <= DEBUG_PORT <= 65535 - (PORT_END - PORT_START)):
         raise ValueError('Plage de ports invalide dans .env.')
-    for prefix in (FEATURE_PREFIX, TICKET_PREFIX):
+    for prefix in (FEATURE_PREFIX, TICKET_PREFIX, TEST_PREFIX):
         if not re.fullmatch(r'[A-Za-z0-9_.-]+/', prefix):
             raise ValueError('Les préfixes de branche doivent avoir la forme type/.')
+    if len({FEATURE_PREFIX, TICKET_PREFIX, TEST_PREFIX}) != 3:
+        raise ValueError('Les préfixes feature, ticket et test doivent être distincts.')
     for name in ('APP_SERVICES', 'INFRA_SERVICES', 'VOLUMES', 'PROFILE_FILES', 'COPY_FILES',
                  'PERSONAL_NAMES', 'PERSONAL_PREFIXES', 'LEGACY_ROOT_ALIASES', 'RUNTIME_DIRS',
                  'SHARED_CONFIG_FILES', 'ALIAS_SERVICES', 'CI_SHARED_DIRS', 'AUDIT_TARGETS',

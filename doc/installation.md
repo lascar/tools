@@ -95,7 +95,7 @@ Vérifie en priorité :
 
 - `HOME` et `APPLICATION` : répertoire personnel et nom de l’application, réutilisables par `${HOME}` et `${APPLICATION}` dans les réglages `WT_*`.
 - `WT_MAIN_ROOT` : racine réelle du dépôt principal ; un chemin relatif part du dossier des outils.
-- `WT_BASE_BRANCH`, `WT_REMOTE`, `WT_FEATURE_PREFIX` et `WT_TICKET_PREFIX` : conventions Git du projet.
+- `WT_BASE_BRANCH`, `WT_REMOTE`, `WT_FEATURE_PREFIX`, `WT_TICKET_PREFIX` et `WT_TEST_PREFIX` : conventions Git du projet (branches techniques `test/` prises en charge par défaut).
 - `WT_PROJECT_NAME`, `WT_WORKTREE_PREFIX`, `WT_STATE_DIR` et `WT_JOURNAL_DIR` : noms et stockage local.
 - `WT_PROFILE_FILES`, `WT_PROFILE_OVERRIDE`, `WT_AGENT_INSTRUCTIONS` et `WT_COPY_FILES` : instructions personnelles et fichiers à préparer dans les tâches ; les fichiers référencés doivent être disponibles.
 - `WT_COMPOSE_CONFIG` et `WT_CI_COMPOSE_CONFIG` : définitions complètes des services, images, volumes et réseaux.
@@ -140,3 +140,16 @@ worktree_status.sh
 Corrige toute erreur de configuration avant de lancer un atelier. Ces vérifications ne remplacent pas un démarrage applicatif : elles ne valident pas les identifiants de base de données ni la disponibilité de tous les services.
 
 L’installation est prête pour le [workflow quotidien](workflow.md). Les commandes de travail s’exécutent depuis le dépôt principal ou le worktree de la tâche, pas depuis le dépôt Git imbriqué de `doc/tools/`.
+
+## Autorisations Codex pour le rapport
+
+Pour éviter les demandes répétées lors du fetch préalable et des contrôles Chromium du rapport, ajoute les règles suivantes dans le fichier utilisateur `~/.codex/rules/default.rules`, en conservant ses règles existantes :
+
+```python
+prefix_rule(pattern=["git", "fetch", "origin"], decision="allow")
+prefix_rule(pattern=["chromium", "--headless", "--no-sandbox", "--disable-gpu", "--no-first-run"], decision="allow")
+```
+
+Ces règles autorisent l’exécution hors sandbox sans demande pour les commandes correspondant exactement à ces préfixes. Les arguments supplémentaires sont acceptés après le préfixe : les options Chromium suivantes peuvent donc varier, mais les quatre premières doivent conserver cet ordre. Les règles utilisateur s’appliquent à tous les projets Codex du poste ; elles restent dans la configuration personnelle et ne sont pas installées par les outils.
+
+Redémarre Codex après modification pour charger les règles. L’écriture initiale de ce fichier peut elle-même nécessiter une approbation si elle est demandée depuis une session limitée au projet. Les restrictions plus fortes de l’environnement restent applicables. Voir la [documentation officielle des règles Codex](https://learn.chatgpt.com/docs/agent-configuration/rules).

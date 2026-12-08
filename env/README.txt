@@ -201,6 +201,14 @@ Exemple générique (syntaxe .env) :
 
 WT_TICKET_PREFIX=tickets/
 
+WT_TEST_PREFIX
+
+Préfixe des branches techniques sans numéro Incwo, avec le / final. La valeur par défaut est test/, y compris si cette variable manque dans un .env existant. Ce préfixe doit être distinct de WT_FEATURE_PREFIX et WT_TICKET_PREFIX.
+
+WT_TEST_PREFIX=test/
+
+Fournir le nom complet aux outils, par exemple test/couverture-e2e. Le nom après le préfixe doit commencer par une lettre ASCII, sans sous-chemin ni identifiant Incwo. Les détails et exemples sont dans le workflow des branches techniques (../doc/workflow.md#branches-techniques-de-test).
+
 WT_STATE_DIR
 
 Dossier relatif au dépôt principal contenant verrous, états des ateliers et configurations Compose générées.

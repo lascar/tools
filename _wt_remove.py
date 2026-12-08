@@ -153,7 +153,7 @@ def remove(task, guard=None):
 
 def main():
     parser = argparse.ArgumentParser(prog='worktree_remove.sh', description=__doc__)
-    parser.add_argument('task', help='Nom de tâche, sans feature/ ni chemin')
+    parser.add_argument('task', help='numéro_nom, t_numéro_nom ou test/nom')
     args = parser.parse_args()
     try:
         remove(args.task)

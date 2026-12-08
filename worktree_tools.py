@@ -439,7 +439,7 @@ def describe(root, task=None):
         branch = task_branch(task)
         task = branch.split('/', 1)[1]
         if any(row.get('branch') == 'refs/heads/' + branch for row in worktrees()):
-            root = existing_worktree(task)
+            root = existing_worktree(branch if branch.startswith(TEST_PREFIX) else task)
             report_worktree = root
             head = value(root, 'rev-parse', 'HEAD')
         else:
@@ -612,9 +612,9 @@ def parser():
     for name in ('worktree_open', 'worktree_new', 'worktree_reach'):
         q = sub.add_parser(name)
         if name == 'worktree_reach':
-            q.add_argument('task', nargs='?', help='Tâche à rejoindre ; sans argument, retour au terminal principal')
+            q.add_argument('task', nargs='?', help='numéro_nom, t_numéro_nom ou test/nom ; sans argument, retour au terminal principal')
         else:
-            q.add_argument('task')
+            q.add_argument('task', help='numéro_nom, t_numéro_nom ou test/nom')
         q.add_argument('--prepare-only', action='store_true')
         q.add_argument('--mode', choices=list(runtime.MODES), default=DEFAULT_MODE); q.add_argument('--result-file')
         if name in ('worktree_open', 'worktree_reach'):

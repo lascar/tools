@@ -9,7 +9,8 @@ import pathlib
 import subprocess
 import sys
 import tempfile
-from _wt_config import BASE_BRANCH, FEATURE_PREFIX, TICKET_PREFIX, setting
+from _wt_config import BASE_BRANCH, FEATURE_PREFIX, TICKET_PREFIX, TEST_PREFIX, setting
+from _wt_common import journal_task
 
 
 MAX_CONTEXT_MESSAGES = 20
@@ -37,13 +38,13 @@ def journal_location(cwd):
     if not branch:
         raise RuntimeError("impossible de creer un journal sans branche Git courante")
 
-    if branch.startswith((FEATURE_PREFIX, TICKET_PREFIX)):
-        journal_name = branch.split("/", 1)[1]
+    if branch.startswith((FEATURE_PREFIX, TICKET_PREFIX, TEST_PREFIX)):
+        journal_name = journal_task(branch)
     elif branch == BASE_BRANCH:
         journal_name = branch
     else:
         raise RuntimeError("branche hors convention : préciser le journal")
-    if "/" in journal_name or journal_name in (".", ".."):
+    if ("/" in journal_name and not branch.startswith(TEST_PREFIX)) or journal_name in (".", ".."):
         raise RuntimeError("nom de journal invalide")
     return root, branch, root / setting("JOURNAL_DIR", "sessions_codex") / (journal_name + ".jsont")
 

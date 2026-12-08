@@ -162,6 +162,11 @@ WT_CONSOLE_COMMAND=&#x27;[&quot;python3&quot;,&quot;-i&quot;]&#x27;
 <p>Exemple générique (syntaxe <code>.env</code>) :</p>
 <pre><code>WT_TICKET_PREFIX=tickets/
 </code></pre>
+<h3 id="wt_test_prefix">WT_TEST_PREFIX</h3>
+<p>Préfixe des branches techniques sans numéro Incwo, avec le <code>/</code> final. La valeur par défaut est <code>test/</code>, y compris si cette variable manque dans un <code>.env</code> existant. Ce préfixe doit être distinct de <code>WT_FEATURE_PREFIX</code> et <code>WT_TICKET_PREFIX</code>.</p>
+<pre><code>WT_TEST_PREFIX=test/
+</code></pre>
+<p>Fournir le nom complet aux outils, par exemple <code>test/couverture-e2e</code>. Le nom après le préfixe doit commencer par une lettre ASCII, sans sous-chemin ni identifiant Incwo. Les détails et exemples sont dans le <a href="../doc/workflow.html#branches-techniques-de-test">workflow des branches techniques</a>.</p>
 <h3 id="wt_state_dir">WT_STATE_DIR</h3>
 <p>Dossier relatif au dépôt principal contenant verrous, états des ateliers et configurations Compose générées.</p>
 <p>Exemple générique (syntaxe <code>.env</code>) :</p>
