@@ -275,6 +275,8 @@ def fetch_task_update(root, branch, head):
 def update_from_master(root, collision_max_age_days=None):
     root, branch, _ = context(root, task=True)
     with locked(STATE / ('update-' + key(root) + '.lock')):
+        stash = None
+        ignored_before_stash = set()
         def ready(clean=True):
             if value(root, 'branch', '--show-current') != branch:
                 raise ToolError('La branche du worktree a changé ; mise à jour refusée.')
@@ -283,7 +285,17 @@ def update_from_master(root, collision_max_age_days=None):
                 if path.exists():
                     raise ToolError('Opération Git en cours dans %s ; termine-la avant de rouvrir la tâche.' % root)
             if clean and value(root, 'status', '--porcelain', '--untracked-files=all'):
-                raise ToolError('Modifications locales dans %s ; conserve-les et utilise --no-update pour ouvrir sans fusion.' % root)
+                # Retirer un .gitignore local peut rendre visibles des fichiers
+                # deja ignores. Ne tolerer que ces chemins, jamais une edition
+                # suivie ni un nouveau fichier cree pendant l'operation.
+                untracked = set(patches.names(root, 'ls-files', '--others', '--exclude-standard', '-z'))
+                if (ignored_before_stash and untracked <= ignored_before_stash and
+                        not patches.names(root, 'diff', '--name-only', '-z') and
+                        not patches.names(root, 'diff', '--cached', '--name-only', '-z')):
+                    return
+                saved = (' Changements locaux conservés dans le stash %s ; réapplique-les avec git stash apply --index %s.' %
+                         (stash, stash)) if stash else ''
+                raise ToolError(('Modifications locales dans %s ; conserve-les et utilise --no-update pour ouvrir sans fusion.' % root) + saved)
         ready(clean=False)
         if patches.names(root, 'diff', '--name-only', '--diff-filter=U', '-z'):
             # Un stash deja partiellement applique ne doit jamais etre reapplique.
@@ -352,10 +364,12 @@ def update_from_master(root, collision_max_age_days=None):
               len([p for p in paths if p]), flush=True)
         warn_merge_collisions(root, paths, collision_max_age_days)
         ready(clean=snapshot is None)
-        stash = None
         if snapshot is not None:
             if changes_snapshot(root) != snapshot:
                 raise ToolError('Le travail a changé avant la fusion ; relance l’ouverture.')
+            if any(Path(f['path']).name == '.gitignore' for f in snapshot[3]):
+                ignored_before_stash = set(patches.names(
+                    root, 'ls-files', '--others', '--ignored', '--exclude-standard', '-z'))
             # Le choix explicite de fusion autorise cette sauvegarde temporaire.
             with locked(STATE / 'open-stash.lock'):
                 run(['git', '-C', root, 'stash', 'push', '--include-untracked',

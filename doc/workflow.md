@@ -180,6 +180,8 @@ Si une tâche existante contient du travail local, l’ouverture avec actualisat
 
 Avec `worktree_reach.sh`, seuls les autres worktrees modifiés au cours des sept derniers jours, seuil inclus, participent aux recherches de collisions de l’ouverture. L’activité comprend les fichiers et répertoires, HEAD et son journal ; les liens partagés ne sont pas suivis et la date de l’index Git ne compte pas. Ce seuil ne modifie pas les contrôles des autres commandes.
 
+Lorsqu’un `.gitignore` local est mis de côté, certains fichiers locaux peuvent devenir temporairement visibles comme non suivis. Le choix 1 les laisse sur place s’ils étaient déjà ignorés avant la sauvegarde ; ils ne sont pas ajoutés au stash. Git refuse toujours une fusion qui risquerait de les écraser. Les fichiers suivis modifiés et les nouveaux fichiers non suivis apparus pendant l’opération restent bloquants. Le contrôle final indique le stash à récupérer s’il refuse de poursuivre après la sauvegarde.
+
 En cas de conflit de réapplication du stash, le script peut proposer `git mergetool` dans la tâche. Si la résolution n’est pas terminée, l’ouverture reste interrompue et le travail est conservé. Ne relance pas une restauration ou une fusion à l’aveugle ; examine l’état Git affiché.
 
 ## 5. Circuler entre les terminaux

@@ -213,6 +213,58 @@ class WorktreeTests(unittest.TestCase):
         self.assertEqual(self.git(self.root, 'rev-parse', 'refs/stash'), previous)
         self.assertEqual((self.root / 'tracked.txt').read_text(), 'current work\n')
 
+    def local_ignore_fixture(self):
+        ignore = self.root / '.gitignore'
+        ignore.write_text(ignore.read_text() + 'local-docker.yml\n')
+        (self.root / 'local-docker.yml').write_text('private runtime\n')
+        self.dirty_work()
+
+    def test_dirty_merge_preserves_files_exposed_by_stashed_gitignore(self):
+        target = self.master_remote()
+        self.local_ignore_fixture()
+        before = cli.changes_snapshot(self.root)
+        self.interactive_update('1')
+        self.assertEqual(self.git(self.root, 'rev-parse', 'HEAD'), target)
+        self.assertEqual(cli.changes_snapshot(self.root)[1:], before[1:])
+        self.assertEqual((self.root / 'local-docker.yml').read_text(), 'private runtime\n')
+        self.assertEqual(self.git(self.root, 'stash', 'list'), '')
+
+    def test_remote_task_update_preserves_files_exposed_by_stashed_gitignore(self):
+        _, target = self.task_remote()
+        self.local_ignore_fixture()
+        before = cli.changes_snapshot(self.root)
+        self.interactive_update('1')
+        self.assertEqual(self.git(self.root, 'rev-parse', 'HEAD'), target)
+        self.assertEqual(cli.changes_snapshot(self.root)[1:], before[1:])
+        self.assertEqual((self.root / 'local-docker.yml').read_text(), 'private runtime\n')
+        self.assertEqual(self.git(self.root, 'stash', 'list'), '')
+
+    def test_merge_protects_file_exposed_by_stashed_gitignore(self):
+        self.master_remote('local-docker.yml')
+        self.local_ignore_fixture()
+        head = self.git(self.root, 'rev-parse', 'HEAD')
+        with self.assertRaisesRegex(c.ToolError, 'Changements locaux conservés dans le stash'):
+            self.interactive_update('1')
+        self.assertEqual(self.git(self.root, 'rev-parse', 'HEAD'), head)
+        self.assertEqual((self.root / 'local-docker.yml').read_text(), 'private runtime\n')
+        self.assertTrue(self.git(self.root, 'stash', 'list'))
+
+    def test_new_untracked_file_after_stash_still_blocks_merge(self):
+        self.master_remote()
+        self.local_ignore_fixture()
+        original = cli.run
+        def run(command, **kwargs):
+            result = original(command, **kwargs)
+            if 'stash' in command and 'push' in command:
+                (self.root / 'concurrent.txt').write_text('concurrent work\n')
+            return result
+        head = self.git(self.root, 'rev-parse', 'HEAD')
+        with patch.object(cli, 'run', side_effect=run):
+            with self.assertRaisesRegex(c.ToolError, 'Changements locaux conservés dans le stash'):
+                self.interactive_update('1')
+        self.assertEqual(self.git(self.root, 'rev-parse', 'HEAD'), head)
+        self.assertEqual((self.root / 'concurrent.txt').read_text(), 'concurrent work\n')
+
     def test_dirty_merge_already_updated_keeps_changes_without_stash(self):
         self.master_remote()
         cli.update_from_master(self.root)
