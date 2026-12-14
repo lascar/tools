@@ -613,6 +613,16 @@ def stop_shell_commands(shell_pid, root, role, timeout=10):
             collect(pid, shell_pid)
         if not records:
             return
+        for record in records:
+            args = record['cmdline'].split(b'\0')[:-1]
+            if (len(args) >= 3 and Path(os.fsdecode(args[0])).name == 'docker' and
+                    args[1] == b'attach' and b'--sig-proxy=false' not in args[2:]):
+                # Les anciens clients transmettent SIGTERM au conteneur et
+                # restent actifs. Ne pas interrompre leur lanceur seul.
+                raise ToolError('Ancienne connexion Docker active (PID %s) dans le shell %s. '
+                                'Détache-la avec Ctrl-P puis Ctrl-Q dans cet onglet, '
+                                'puis relance la fermeture ; aucun signal envoyé.' %
+                                (record['pid'], dict(ROLES).get(role, role)))
         description = ', '.join('%s (PID %s)' % (r['name'], r['pid']) for r in records)
         if not ask(str(busy_shell_error(role, children)) + '\n'
                    'Arrêter proprement ces commandes et leurs enfants : %s ? '
@@ -758,7 +768,13 @@ def extra_terminal_shells(root):
             stop_log_followers(pid, root)
             children = shell_children(pid)
             if any(child != os.getpid() for child in children):
-                raise ToolError('Une commande est active dans le terminal supplémentaire %s ; termine-la avant la fermeture.' % pid)
+                # Appliquer aussi aux terminaux manuels la confirmation et les
+                # controles d'identite utilises pour les shells supervises.
+                role = 'terminal supplémentaire %s' % pid
+                stop_shell_commands(pid, root, role)
+                children = shell_children(pid)
+                if any(child != os.getpid() for child in children):
+                    raise busy_shell_error(role, [child for child in children if child != os.getpid()])
             records.append(record)
         except (FileNotFoundError, ProcessLookupError, PermissionError):
             continue

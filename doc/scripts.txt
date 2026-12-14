@@ -137,6 +137,10 @@ worktree_close.sh [tâche]
 
 Avec une tâche, ferme uniquement l’atelier nommé. Sans argument depuis un worktree de tâche, ferme cet atelier. Sans argument depuis le dépôt principal, ferme successivement tous les ateliers de worktree ouverts détectés par worktree_status.sh, en conservant le terminal et les services du principal. Les ateliers fermés sont ignorés. Vérifie les buffers et commandes actives, propose si nécessaire l’arrêt coopératif de commandes, arrête les services ciblés puis sauvegarde les changements en patch dans WT_MAIN_ROOT/doc avant la fermeture finale.
 
+Pour les terminaux supplémentaires ouverts manuellement dans le worktree, les commandes actives et leurs processus enfants sont également présentés avant une proposition d’arrêt avec confirmation. Un refus les conserve ; une commande qui reste active bloque la fermeture. Aucun arrêt forcé n’est effectué.
+
+Les nouvelles connexions Docker désactivent la transmission des signaux du client au conteneur pour permettre leur fermeture. Pour une ancienne connexion encore active, détache-la avec Ctrl-P puis Ctrl-Q dans son onglet avant de relancer la fermeture ; aucun signal ne lui est envoyé.
+
 Un refus, une commande non arrêtée ou un échec de sauvegarde bloque la suite. Lors d’une fermeture collective, le premier blocage interrompt les fermetures restantes et indique combien ont déjà réussi ; les ateliers déjà fermés le restent. Le worktree, sa branche et son journal central sont conservés. La fonction Bash ramène au principal si le shell reste ouvert ; un terminal supplémentaire de l’atelier peut être fermé.
 
 worktree_remove.sh

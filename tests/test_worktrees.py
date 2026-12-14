@@ -2679,6 +2679,15 @@ class WorktreeTests(unittest.TestCase):
                 docker.service_command(self.root, 'attach')
         self.assertEqual(state['project'], docker.project_for(self.root))
 
+    def test_attach_does_not_forward_client_termination_to_container(self):
+        self.runtime_fixture()
+        info = [{'Mounts': [{'Destination': '/app', 'Source': str(self.root)}]}]
+        with patch.object(docker, 'app_mounts', return_value=[]), \
+                patch.object(docker, 'run', return_value=Mock(stdout='own-container')), \
+                patch.object(docker, 'docker', return_value=Mock(stdout=json.dumps(info))):
+            self.assertEqual(docker.service_command(self.root, 'attach'),
+                             ['docker', 'attach', '--sig-proxy=false', 'own-container'])
+
     def test_server_readiness_rejects_crash_after_compose_started(self):
         live = [('console', self.root, 'console-id', True), ('web_http', self.root, 'web-id', True)]
         with patch.object(docker, 'app_mounts', side_effect=[live, live[:1]]), \
@@ -3024,6 +3033,69 @@ class WorktreeTests(unittest.TestCase):
         with patch.object(atelier.signal, 'pidfd_send_signal') as send:
             atelier.close_extra_shell({'pid': pid, 'start': atelier.identity(pid)}, self.main)
             send.assert_not_called()
+
+    def extra_terminal_discovery(self, pid):
+        # Garder de vrais processus /proc ; simuler uniquement leur lancement
+        # par GNOME et limiter l'inventaire au terminal de ce test.
+        original_resolve = Path.resolve
+        parent_exe = Path('/proc/%s/exe' % os.getpid())
+        def resolve(path, *args, **kwargs):
+            if path == parent_exe:
+                return Path('/usr/bin/gnome-terminal-server')
+            return original_resolve(path, *args, **kwargs)
+        inventory = patch.object(Path, 'iterdir', return_value=iter([Path('/proc/%s' % pid)]))
+        resolution = patch.object(Path, 'resolve', resolve)
+        inventory.start(); resolution.start()
+        self.addCleanup(inventory.stop); self.addCleanup(resolution.stop)
+
+    def test_extra_terminal_command_can_be_stopped_after_confirmation(self):
+        pid, terminal, folder, reaped, child = self.log_follower_fixture('exec')
+        self.extra_terminal_discovery(pid)
+        with patch.object(atelier, 'ask', return_value=True) as ask:
+            records = atelier.extra_terminal_shells(self.root)
+        self.assertEqual([r['pid'] for r in records], [pid])
+        self.assertIn('terminal supplémentaire %s' % pid, ask.call_args.args[0])
+        self.assertFalse(atelier.shell_children(pid))
+        self.assertIsNotNone(atelier.identity(pid))
+
+    def test_extra_terminal_command_cancellation_preserves_process(self):
+        pid, terminal, folder, reaped, child = self.log_follower_fixture('exec')
+        self.extra_terminal_discovery(pid)
+        with patch.object(atelier, 'ask', return_value=False), \
+                patch.object(atelier.signal, 'pidfd_send_signal') as send:
+            with self.assertRaisesRegex(c.ToolError, 'annulée'):
+                atelier.extra_terminal_shells(self.root)
+            send.assert_not_called()
+        self.assertIsNotNone(atelier.identity(child))
+
+    def test_extra_terminal_command_still_active_blocks_close(self):
+        pid, terminal, folder, reaped, child = self.log_follower_fixture('exec')
+        self.extra_terminal_discovery(pid)
+        with patch.object(atelier, 'stop_shell_commands'), \
+                patch.object(atelier.signal, 'pidfd_send_signal') as send:
+            with self.assertRaisesRegex(c.ToolError, 'commande est active'):
+                atelier.extra_terminal_shells(self.root)
+            send.assert_not_called()
+        self.assertIsNotNone(atelier.identity(child))
+
+    def test_legacy_attach_is_preserved_before_any_signal(self):
+        pid, terminal, folder, reaped, child = self.log_follower_fixture('attach')
+        self.extra_terminal_discovery(pid)
+        with patch.object(atelier, 'ask') as ask, \
+                patch.object(atelier.signal, 'pidfd_send_signal') as send:
+            with self.assertRaisesRegex(c.ToolError, 'Ctrl-P puis Ctrl-Q'):
+                atelier.extra_terminal_shells(self.root)
+            ask.assert_not_called()
+            send.assert_not_called()
+        self.assertIsNotNone(atelier.identity(child))
+
+    def test_attach_without_signal_proxy_can_exit_on_confirmation(self):
+        pid, terminal, folder, reaped, child = self.log_follower_fixture('attach', '--sig-proxy=false')
+        self.extra_terminal_discovery(pid)
+        with patch.object(atelier, 'ask', return_value=True):
+            records = atelier.extra_terminal_shells(self.root)
+        self.assertEqual([r['pid'] for r in records], [pid])
+        self.assertFalse(atelier.shell_children(pid))
 
     def test_fallback_shell_preserves_running_command(self):
         pid, terminal, folder, reaped = self.fallback_shell_fixture()

@@ -485,7 +485,9 @@ def service_command(root, action, service=None):
     info = json.loads(docker('inspect', ids[0], capture=True).stdout)[0]
     if not any(m['Destination'] == APP_PATH and Path(m['Source']).resolve() == root for m in info['Mounts']):
         raise ToolError('Le conteneur vise un autre dossier.')
-    return ['docker', 'attach', ids[0]]
+    # Le client doit pouvoir quitter sur SIGTERM sans transmettre ce signal
+    # au service ; son arret appartient au workflow Docker du worktree.
+    return ['docker', 'attach', '--sig-proxy=false', ids[0]]
 
 
 def status():
