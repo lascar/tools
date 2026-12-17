@@ -2277,7 +2277,7 @@ class WorktreeTests(unittest.TestCase):
              'NetworkSettings': {'Ports': {'3306/tcp': None}}},
         ]
         with patch.object(docker, 'docker', side_effect=[Mock(stdout='owner unrelated infra'),
-                          Mock(stdout=json.dumps(rows))]) as run:
+                          Mock(returncode=0, stdout=json.dumps(rows))]) as run:
             ports = docker.published_ports()
         self.assertEqual(set(ports), {3000, 13000})
         self.assertEqual(run.call_count, 2)

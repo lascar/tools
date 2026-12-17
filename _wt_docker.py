@@ -223,12 +223,33 @@ def generate(root, port=MAIN_PORT):
     return path
 
 
+
+def inspect_container_snapshot(*ps_options):
+    # Un autre atelier peut recreer un conteneur entre ps et inspect.
+    # Refaire tout l'inventaire : une sortie partielle pourrait liberer un port
+    # encore utilise. Seule la disparition explicite autorise une reprise.
+    for attempt in range(3):
+        ids = docker('ps', *ps_options, capture=True, timeout=30).stdout.split()
+        if not ids:
+            return []
+        result = docker('inspect', *ids, capture=True, check=False, timeout=30)
+        if result.returncode == 0:
+            return json.loads(result.stdout)
+        errors = [line.strip() for line in (result.stderr or '').splitlines() if line.strip()]
+        missing_only = errors and all(
+            re.fullmatch(r'(?:[Ee]rror: |Error response from daemon: )?'
+                         r'[Nn]o such (?:object|container): [a-fA-F0-9]+', line)
+            for line in errors)
+        if not missing_only or attempt == 2:
+            raise ToolError('Inventaire Docker en échec (%s) : docker inspect\n%s' %
+                            (result.returncode, result.stderr or ''))
+        print('Conteneur disparu pendant l’inventaire Docker : nouvelle lecture (%s/2).' %
+              (attempt + 1), flush=True)
+
 def containers():
     # Le projet principal et les projets de tâche sont reconnus par leurs labels.
-    ids = docker('ps', '-a', '--filter', 'label=com.docker.compose.project',
-                 '--format', '{{.ID}}', capture=True).stdout.split()
-    if not ids: return []
-    inspected = json.loads(docker('inspect', *ids, capture=True).stdout)
+    inspected = inspect_container_snapshot('-a', '--filter', 'label=com.docker.compose.project',
+                                           '--format', '{{.ID}}')
     result = []
     for item in inspected:
         labels = item.get('Config', {}).get('Labels', {})
@@ -253,10 +274,8 @@ def app_mounts(running_only=False, project=None):
 
 
 def published_ports():
-    ids = docker('ps', '-q', capture=True).stdout.split()
-    if not ids: return {}
     result = {}
-    for item in json.loads(docker('inspect', *ids, capture=True).stdout):
+    for item in inspect_container_snapshot('-q'):
         project = item.get('Config', {}).get('Labels', {}).get('com.docker.compose.project', '')
         for bindings in (item.get('NetworkSettings', {}).get('Ports') or {}).values():
             for binding in bindings or []:
