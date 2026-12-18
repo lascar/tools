@@ -724,6 +724,12 @@ class WorktreeTests(unittest.TestCase):
             cli.audit(self.root, 'master', 7, None)
         self.assertIn('À INTÉGRER ' + branch_sha, output.getvalue())
         self.assertIn('INTÉGRÉ ', output.getvalue())
+        # Les dates doivent garder heure, secondes et fuseau dans les deux blocs.
+        branch_date = self.git(self.root, 'show', '-s', '--format=%aI', 'HEAD')
+        self.assertIn(branch_sha + ' ' + branch_date + ' real branch change', output.getvalue())
+        master_label = self.git(self.root, 'show', '-s', '--format=%h %aI %s', 'master')
+        self.assertIn('INTÉGRÉ ' + master_label, output.getvalue())
+        self.assertEqual(output.getvalue().count(branch_sha + ' ' + branch_date), 2)
         for sha in stash_shas:
             self.assertNotIn(sha, output.getvalue())
         self.assertEqual(self.git(self.root, 'rev-parse', 'refs/stash'), stash_before)

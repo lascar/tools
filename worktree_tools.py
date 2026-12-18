@@ -574,7 +574,7 @@ def audit(root, target, days, author):
     author = author or value(root, 'config', 'user.email')
     # Les stash contiennent des commits techniques non-merge : --all les inclurait.
     commits = value(root, 'log', '--branches', '--remotes', '--no-merges', '--since=' + str(days) + ' days ago',
-                    '--author=' + author, '--format=%H %h %as %s').splitlines()
+                    '--author=' + author, '--format=%H %h %aI %s').splitlines()
     for line in commits:
         sha, label = line.split(' ', 1)
         code = git(root, 'merge-base', '--is-ancestor', sha, target, check=False).returncode
@@ -582,7 +582,7 @@ def audit(root, target, days, author):
         print(('INTÉGRÉ ' if code == 0 else 'À INTÉGRER ') + label)
     print('\nCommits des branches locales absents des références origin connues :')
     for branch in value(root, 'for-each-ref', '--format=%(refname:short)', 'refs/heads/').splitlines():
-        result = value(root, 'log', branch, '--not', '--remotes=' + REMOTE, '--format=%h %as %s')
+        result = value(root, 'log', branch, '--not', '--remotes=' + REMOTE, '--format=%h %aI %s')
         if result: print('\n%s\n%s' % (branch, result))
 
 
