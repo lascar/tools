@@ -144,6 +144,23 @@ def safe_relative(name):
     return p
 
 
+def ensure_personal_excludes(root):
+    """Garde les fichiers personnels hors du statut meme sur une ancienne branche."""
+    names = setting_json('PERSONAL_NAMES', []) + setting_json('PROFILE_FILES', [])
+    names += [setting('SHARED_TEMP_DIR', 'tmp')]
+    patterns = ['/' + name.strip('/') for name in names]
+    patterns += ['/' + prefix + '*' for prefix in setting_json('PERSONAL_PREFIXES', ['.env'])]
+    exclude = Path(value(root, 'rev-parse', '--path-format=absolute', '--git-path', 'info/exclude'))
+    # info/exclude est local au depot et ne depend pas du .gitignore de la branche.
+    with locked(STATE / 'personal-excludes.lock', wait=True):
+        text = exclude.read_text() if exclude.exists() else ''
+        missing = sorted(set(patterns) - set(text.splitlines()))
+        if missing:
+            exclude.parent.mkdir(parents=True, exist_ok=True)
+            with exclude.open('a') as stream:
+                stream.write(('\n' if text and not text.endswith('\n') else '') + '\n'.join(missing) + '\n')
+
+
 def personal(name):
     first = name.split('/', 1)[0]
     return first.startswith(tuple(setting_json('PERSONAL_PREFIXES', ['.env']))) or first in setting_json('PERSONAL_NAMES', [])

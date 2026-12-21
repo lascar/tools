@@ -59,6 +59,9 @@ Avant toute collecte, vérifie la branche et git status, puis lance git fetch or
 Si le fetch échoue, signale le blocage et ne lance pas la revue.
 Analyse mes tâches Incwo ouvertes et les derniers échanges ; respecte la priorité de mon Scrum.
 Vérifie l’intégration avec l’audit merge_to_master.sh et son option --no-fetch.
+Présente Merge to master en premier : synthèse courte puis une fiche par tâche,
+avec titre lié, branche vérifiée, dates et cases Vu/Fait comme les autres fiches.
+Les fiches d’audit ne dédoublonnent pas les rubriques opérationnelles suivantes.
 Génère doc/rapport_taches.html avec les actions, blocages et retours attendus.
 Ouvre les liens vers les pages et fichiers dans un nouvel onglet (target="_blank", rel="noopener noreferrer").
 Garde les ancres internes de l’index dans l’onglet courant.

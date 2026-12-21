@@ -2,16 +2,14 @@
 """Préparation et fusion pour la fonction Bash change_branch.sh."""
 import argparse
 import contextlib
-import json
-import os
 from pathlib import Path
 import subprocess
 import sys
 
-from _wt_common import MAIN, STATE, ToolError, context, git, key, locked, read_json, run, task_branch, value, worktrees, BASE_BRANCH, WORKTREE_LABEL
+from _wt_common import MAIN, STATE, ToolError, context, git, key, locked, read_json, run, task_branch, value, worktrees, BASE_BRANCH, ensure_personal_excludes
 import _wt_atelier as atelier
 import _wt_docker as runtime
-from _wt_remove import process_directory
+import _wt_sessions as sessions
 
 
 def target_for(task):
@@ -29,48 +27,31 @@ def target_for(task):
 
 
 def select(task):
-    """Actualiser la base et fusionner localement sans worktree cible distinct."""
-    source, current, _ = context()
+    """Reutiliser ou rattacher un worktree sans placer la tache dans le principal."""
+    source = context()[0]
     branch = task_branch(task)
-    # Partager le verrou de création pour ne pas rattacher la branche ailleurs
-    # entre la vérification et le checkout. stdout est réservé au chemin Bash.
-    with locked(STATE / 'worktree-create.lock'):
-        rows = [row for row in worktrees() if row.get('branch') == 'refs/heads/' + branch]
-        if rows and (len(rows) != 1 or Path(rows[0]['worktree']) != source):
-            return
-        if rows and ('locked' in rows[0] or 'prunable' in rows[0]):
-            raise ToolError('Worktree verrouillé ou indisponible.')
-        if rows and source != MAIN:
-            return
-        if git(source, 'show-ref', '--verify', '--quiet', 'refs/heads/' + branch, check=False).returncode:
-            raise ToolError('Branche locale absente : %s.' % branch)
-        with guarded(source):
-            if source != MAIN and context(MAIN)[1] != BASE_BRANCH:
+    rows = [row for row in worktrees() if row.get('branch') == 'refs/heads/' + branch]
+    if rows and Path(rows[0]['worktree']) != MAIN:
+        target_for(task)
+        return
+    with guarded(MAIN):
+        for path in sorted(set((source, MAIN))):
+            clean(path)
+        if context(MAIN)[1] != BASE_BRANCH:
+            if source != MAIN:
                 raise ToolError(f'Le dépôt principal doit déjà être sur {BASE_BRANCH}.')
-            for path in sorted(set((source, MAIN))):
-                clean(path)
-                idle(path)
-            # Dans le principal, la base et la tâche partagent le même dossier.
-            # Ne jamais emporter de travail local entre ces deux branches.
-            if source == MAIN and current != BASE_BRANCH:
-                run(['git', '-C', MAIN, 'checkout', BASE_BRANCH], stdout=sys.stderr)
-            run(['git', '-C', MAIN, 'pull', '--ff-only'], stdout=sys.stderr, timeout=120)
-            for path in sorted(set((source, MAIN))):
-                clean(path)
-                idle(path)
-            if context(MAIN)[1] != BASE_BRANCH or context(source)[1] != (BASE_BRANCH if source == MAIN else current):
-                raise ToolError('Une branche a changé pendant le pull ; bascule refusée.')
-            run(['git', '-C', source, 'checkout', branch], stdout=sys.stderr)
-            clean(source)
-            # stdout est réservé au chemin renvoyé à la fonction Bash.
-            result = run(['git', '-C', source, 'merge', '--no-edit', BASE_BRANCH],
-                         stdout=sys.stderr, check=False)
-            if result.returncode:
-                raise ToolError('Fusion interrompue dans %s. Consulte git status ; aucun conflit résolu automatiquement.' % source)
-        print(source)
+            # Liberer une branche ouverte dans le principal avant de la rattacher.
+            run(['git', '-C', MAIN, 'checkout', BASE_BRANCH], stdout=sys.stderr)
+        # Reutiliser la creation standard (branche locale ou uniquement distante).
+        # stdout reste reserve au chemin de la phase prepare pour la fonction Bash.
+        from worktree_tools import ensure_worktree
+        with contextlib.redirect_stdout(sys.stderr):
+            root = ensure_worktree(task, git_stdout=sys.stderr)
+            sessions.prepare(root, new=False)
 
 
 def clean(root):
+    ensure_personal_excludes(root)
     changes = git(root, 'status', '--porcelain', '--untracked-files=all').stdout
     if changes:
         raise ToolError('Changements non committés dans %s :\n%s' % (root, changes))
@@ -80,18 +61,6 @@ def clean(root):
             raise ToolError('Opération Git en cours dans %s : %s.' % (root, marker))
 
 
-def caller_pids():
-    pids = set()
-    pid = os.getpid()
-    while pid and pid not in pids:
-        pids.add(pid)
-        try:
-            pid = int(Path('/proc/%s/stat' % pid).read_text().rsplit(')', 1)[1].split()[1])
-        except FileNotFoundError:
-            break
-    return pids
-
-
 def idle(root):
     for role, title in atelier.ROLES:
         record = read_json(atelier.directory(root) / (role + '.json'), {})
@@ -99,42 +68,6 @@ def idle(root):
             raise ToolError('Atelier actif dans %s : %s. Ferme-le avant de continuer.' % (root, title))
     if runtime.read_state(root).get('status') == 'activating':
         raise ToolError('Démarrage Docker en cours dans %s.' % root)
-    # Inspecter les montages réels, y compris un serveur lancé hors des scripts.
-    ids = runtime.docker('ps', '-q', capture=True, timeout=30).stdout.split()
-    items = json.loads(runtime.docker('inspect', *ids, capture=True, timeout=30).stdout) if ids else []
-    for item in items:
-        labels = item.get('Config', {}).get('Labels') or {}
-        mounts = [Path(m['Source']).resolve() for m in item.get('Mounts', []) if m.get('Type') == 'bind']
-        if (root in mounts or labels.get(WORKTREE_LABEL) == str(root) or
-                labels.get('com.docker.compose.project') == runtime.project_for(root)):
-            raise ToolError('Conteneur actif dans %s : %s.' % (root, item.get('Name', item['Id'])))
-    # Les shells seuls ne prouvent pas une activité ; éditeurs, agents, serveurs
-    # et commandes dans ce dossier bloquent. Exclure notre propre chaîne d’appel.
-    excluded = caller_pids()
-    for proc in Path('/proc').iterdir():
-        if not proc.name.isdigit() or int(proc.name) in excluded:
-            continue
-        try:
-            if proc.stat().st_uid != os.getuid():
-                continue
-            # Le serveur MCP peut rester ouvert entre deux sessions ; il ne
-            # constitue pas une commande de travail bloquant l'actualisation.
-            # Le filtrer avant cwd evite aussi une lecture sudo inutile.
-            name = (proc / 'comm').read_text().strip()
-            if name == 'codebase-memory':
-                continue
-            # Reutiliser la lecture privilegiee ciblee des processus proteges.
-            # stdout reste reserve au chemin retourne a la fonction Bash.
-            with contextlib.redirect_stdout(sys.stderr):
-                cwd = process_directory(proc)
-            if cwd is None or (cwd != root and root not in cwd.parents):
-                continue
-            if name not in ('bash', 'sh', 'dash', 'zsh', 'fish'):
-                raise ToolError('Commande active dans %s : %s (PID %s).' % (root, name, proc.name))
-        except (FileNotFoundError, ProcessLookupError):
-            continue
-        except PermissionError as error:
-            raise ToolError('Impossible de vérifier l’activité du processus %s : %s' % (proc.name, error))
 
 
 @contextlib.contextmanager

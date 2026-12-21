@@ -14,9 +14,10 @@ import _wt_docker as runtime
 import _wt_atelier as atelier
 
 
-def ensure_worktree(task, create=False, return_new=False):
+def ensure_worktree(task, create=False, return_new=False, fetch_remote=True, git_stdout=None):
     branch = task_branch(task); task = branch.split('/', 1)[1]
     with locked(STATE / 'worktree-create.lock'):
+        ensure_personal_excludes(MAIN)
         rows = [r for r in worktrees() if r.get('branch') == 'refs/heads/' + branch]
         if rows:
             if create: raise ToolError('Branche déjà ouverte ; utilise worktree_open.sh.')
@@ -30,6 +31,19 @@ def ensure_worktree(task, create=False, return_new=False):
             return (root, False) if return_new else root
         local = git(MAIN, 'show-ref', '--verify', '--quiet', 'refs/heads/' + branch, check=False).returncode == 0
         remote = git(MAIN, 'show-ref', '--verify', '--quiet', 'refs/remotes/' + REMOTE + '/' + branch, check=False).returncode == 0
+        if not local and fetch_remote and not (create is True and remote):
+            # Ne pas confondre une reference jamais recuperee et une nouvelle tache.
+            if git(MAIN, 'remote', 'get-url', REMOTE, check=False).returncode == 0:
+                remote_ref = 'refs/heads/' + branch
+                probe = run(['git', '-C', MAIN, 'ls-remote', '--exit-code', '--heads', REMOTE, remote_ref],
+                            capture=True, check=False, timeout=30)
+                if probe.returncode not in (0, 2):
+                    raise ToolError('Impossible de vérifier la branche distante %s sur %s : %s' %
+                                    (branch, REMOTE, probe.stderr.strip()))
+                remote = probe.returncode == 0
+                if remote and create is not True:
+                    run(['git', '-C', MAIN, 'fetch', REMOTE,
+                         '+' + remote_ref + ':refs/remotes/' + REMOTE + '/' + branch], timeout=120, stdout=git_stdout)
         # Le choix automatique reste sous le verrou de creation : reutiliser
         # une branche connue, y compris distante, avant d'en creer une.
         if create is None:
@@ -44,7 +58,7 @@ def ensure_worktree(task, create=False, return_new=False):
             args = ['worktree', 'add', '-b', branch, str(root), BASE_BRANCH]
         elif local: args = ['worktree', 'add', str(root), branch]
         else: args = ['worktree', 'add', '--track', '-b', branch, str(root), REMOTE + '/' + branch]
-        run(['git', '-C', MAIN, *args])
+        run(['git', '-C', MAIN, *args], stdout=git_stdout)
         return (root, create) if return_new else root
 
 
@@ -421,10 +435,10 @@ def open_command(args):
                 return
     if not args.prepare_only: atelier.preflight()
     if reach:
-        root, new = ensure_worktree(args.task, create=None, return_new=True)
+        root, new = ensure_worktree(args.task, create=None, return_new=True, fetch_remote=not args.no_update)
     else:
         new = args.command == 'worktree_new'
-        root = ensure_worktree(args.task, new)
+        root = ensure_worktree(args.task, new, fetch_remote=not getattr(args, 'no_update', False))
     print('Worktree : %s\nBranche : %s' % (root, value(root, 'branch', '--show-current')))
     action = None
     if not new and not args.no_update:

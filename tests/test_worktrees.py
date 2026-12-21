@@ -1175,6 +1175,56 @@ class WorktreeTests(unittest.TestCase):
         self.assertEqual(self.git(root, 'rev-parse', '--abbrev-ref', '@{upstream}'),
                          'origin/feature/2345_distante')
 
+    def test_open_discovers_remote_branch_not_yet_fetched(self):
+        task = '2345_distante'
+        branch = 'feature/' + task
+        upstream, sha = self.task_remote(remote_branch=branch)
+        for command in ('worktree_open', 'worktree_reach'):
+            with self.subTest(command=command):
+                args = cli.parser().parse_args([command, task, '--prepare-only'])
+                with patch.object(cli, 'context', side_effect=lambda *a, **kw: c.context(*(a or (self.main,)), **kw)), \
+                        patch.object(cli, 'update_from_master'), patch.object(sessions, 'prepare') as prepare:
+                    cli.open_command(args)
+                root = self.main.parent / ('project-' + task)
+                self.assertEqual(self.git(root, 'rev-parse', 'HEAD'), sha)
+                self.assertEqual(self.git(root, 'rev-parse', '--abbrev-ref', '@{upstream}'), 'origin/' + branch)
+                prepare.assert_called_once_with(root, new=False)
+                self.git(self.main, 'worktree', 'remove', '--force', str(root))
+                self.git(self.main, 'branch', '-D', branch)
+                self.git(self.main, 'update-ref', '-d', 'refs/remotes/origin/' + branch)
+
+    def test_new_refuses_unfetched_remote_branch(self):
+        branch = 'feature/2345_distante'
+        self.task_remote(remote_branch=branch)
+        with self.assertRaisesRegex(c.ToolError, 'Branche existante'):
+            cli.ensure_worktree('2345_distante', create=True)
+        self.assertEqual(self.git(self.main, 'branch', '--list', branch), '')
+        self.assertFalse((self.main.parent / 'project-2345_distante').exists())
+
+    def test_remote_lookup_failure_does_not_create_new_task(self):
+        self.git(self.main, 'remote', 'add', 'origin', str(self.main / 'missing'))
+        with self.assertRaisesRegex(c.ToolError, 'Impossible de vérifier'):
+            cli.ensure_worktree('2345_distante', create=None)
+        self.assertEqual(self.git(self.main, 'branch', '--list', 'feature/2345_distante'), '')
+        self.assertFalse((self.main.parent / 'project-2345_distante').exists())
+
+    def test_reach_unknown_remote_with_no_update_stays_offline(self):
+        self.git(self.main, 'remote', 'add', 'origin', str(self.main / 'missing'))
+        # Le mode explicite hors ligne conserve sa creation depuis la base locale.
+        self.reach('2345_horsligne', '--prepare-only', '--no-update')
+        root = self.main.parent / 'project-2345_horsligne'
+        self.assertEqual(self.git(root, 'rev-parse', 'HEAD'), self.git(self.main, 'rev-parse', 'master'))
+
+    def test_stale_remote_reference_is_not_opened_as_existing_branch(self):
+        branch = 'feature/2345_supprimee'
+        upstream, sha = self.task_remote(remote_branch=branch)
+        self.git(self.main, 'fetch', 'origin')
+        self.git(upstream, 'checkout', 'master')
+        self.git(upstream, 'branch', '-D', branch)
+        with self.assertRaisesRegex(c.ToolError, 'Branche absente'):
+            cli.ensure_worktree('2345_supprimee')
+        self.assertEqual(self.git(self.main, 'branch', '--list', branch), '')
+
     def test_reach_opens_closed_atelier_and_updates_existing_task(self):
         with patch.object(atelier, 'preflight'), patch.object(cli, 'update_from_master') as update, \
                 patch.object(sessions, 'prepare') as prepare, patch.object(atelier, 'open_atelier') as opened:

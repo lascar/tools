@@ -15,8 +15,9 @@ sys.path.insert(0, str(TOOLS))
 import change_branch as cb
 import _wt_common as common
 import _wt_atelier as atelier
+import worktree_tools as cli
+import _wt_sessions as sessions
 import _wt_docker as runtime
-import _wt_remove as removal
 
 
 class ChangeBranchTests(unittest.TestCase):
@@ -46,7 +47,7 @@ class ChangeBranchTests(unittest.TestCase):
         self.git(self.main, 'branch', '--set-upstream-to=origin/master', 'master')
         self.git(self.main, 'worktree', 'add', '-q', '-b', self.branch, str(self.root))
         state = self.main / 'doc/docker-worktrees'
-        for module in (cb, common, atelier, runtime):
+        for module in (cb, common, atelier, runtime, cli, sessions):
             for attr, val in (('MAIN', self.main), ('STATE', state)):
                 p = patch.object(module, attr, val)
                 p.start()
@@ -54,15 +55,6 @@ class ChangeBranchTests(unittest.TestCase):
         self.old_cwd = Path.cwd()
         os.chdir(self.main)
         self.addCleanup(os.chdir, self.old_cwd)
-        original_iterdir = Path.iterdir
-        def test_processes(path):
-            if path == Path('/proc'):
-                children = Path('/proc/%s/task/%s/children' % (os.getpid(), os.getpid()))
-                return iter(Path('/proc') / pid for pid in children.read_text().split())
-            return original_iterdir(path)
-        proc_patch = patch.object(Path, 'iterdir', test_processes)
-        proc_patch.start()
-        self.addCleanup(proc_patch.stop)
         self.docker = patch.object(runtime, 'docker', return_value=subprocess.CompletedProcess([], 0, stdout=''))
         self.docker.start()
         self.addCleanup(self.docker.stop)
@@ -95,6 +87,20 @@ class ChangeBranchTests(unittest.TestCase):
         self.assertEqual(self.git(self.main, 'branch', '--show-current'), 'master')
         self.assertEqual(self.git(self.root, 'branch', '--show-current'), self.branch)
 
+
+    def test_personal_excludes_do_not_hide_code_or_tracked_changes(self):
+        path = self.main / 'AGENTS-pascal.md'
+        path.write_text('tracked profile\n')
+        self.git(self.main, 'add', '-f', path.name)
+        self.git(self.main, 'commit', '-qm', 'track fixture profile')
+        path.write_text('modified profile\n')
+        with self.assertRaisesRegex(common.ToolError, 'AGENTS-pascal'):
+            cb.clean(self.main)
+        self.git(self.main, 'restore', path.name)
+        (self.main / 'new_code.rb').write_text('code\n')
+        with self.assertRaisesRegex(common.ToolError, 'new_code.rb'):
+            cb.clean(self.main)
+
     def test_dirty_target_refused_before_pull(self):
         for kind in ('unstaged', 'staged', 'untracked'):
             with self.subTest(kind=kind), patch.object(cb, 'run') as run:
@@ -116,17 +122,9 @@ class ChangeBranchTests(unittest.TestCase):
             cb.prepare(self.task)
         run.assert_not_called()
 
-    def test_active_container_and_docker_failure_refuse(self):
-        item = {'Id': 'fixture', 'Name': '/server', 'Mounts': [{'Type': 'bind', 'Source': str(self.root)}]}
-        import json
-        with patch.object(runtime, 'docker', side_effect=[subprocess.CompletedProcess([], 0, stdout='id'), subprocess.CompletedProcess([], 0, stdout=json.dumps([item]))]), patch.object(cb, 'run') as run:
-            with self.assertRaisesRegex(common.ToolError, 'Conteneur actif'):
-                cb.prepare(self.task)
-            run.assert_not_called()
-        with patch.object(runtime, 'docker', side_effect=common.ToolError('Docker inaccessible')), patch.object(cb, 'run') as run:
-            with self.assertRaisesRegex(common.ToolError, 'Docker inaccessible'):
-                cb.prepare(self.task)
-            run.assert_not_called()
+
+
+
 
     def test_live_atelier_refused(self):
         with patch.object(atelier, 'alive', return_value=True), patch.object(cb, 'run') as run:
@@ -136,77 +134,21 @@ class ChangeBranchTests(unittest.TestCase):
 
 
 
-    def test_real_process_in_target_refused(self):
+    def test_active_local_process_does_not_block_pull_merge_or_trigger_sudo(self):
+        head = self.upstream()
         child = subprocess.Popen(['sleep', '30'], cwd=self.root)
         try:
-            with self.assertRaisesRegex(common.ToolError, 'Commande active'):
-                cb.idle(self.root)
+            with patch('subprocess.run', wraps=subprocess.run) as run:
+                self.prepare()
+                os.chdir(self.root)
+                cb.merge(self.task)
+            self.assertEqual(self.git(self.root, 'rev-parse', 'HEAD'), head)
+            self.assertIsNone(child.poll())
+            self.assertFalse(any(call.args[0][0] == 'sudo' for call in run.call_args_list))
         finally:
             child.terminate()
             child.wait(timeout=5)
 
-    def protected_process(self):
-        proc = Path(self.temp.name) / '2265'
-        proc.mkdir()
-        (proc / 'comm').write_text('sleep\n')
-        original_resolve = Path.resolve
-        original_iterdir = Path.iterdir
-        def resolve(path, *args, **kwargs):
-            if path == proc / 'cwd':
-                raise PermissionError('protected cwd')
-            return original_resolve(path, *args, **kwargs)
-        def iterdir(path):
-            return iter([proc]) if path == Path('/proc') else original_iterdir(path)
-        self.enterContext(patch.object(Path, 'resolve', resolve))
-        self.enterContext(patch.object(Path, 'iterdir', iterdir))
-        return proc
-
-    def test_memory_server_does_not_block_pull_or_merge_or_require_sudo(self):
-        proc = self.protected_process()
-        (proc / 'comm').write_text('codebase-memory\n')
-        head = self.upstream()
-        with patch.object(cb, 'process_directory', side_effect=AssertionError('lecture cwd interdite')), \
-                patch.object(removal, 'run', side_effect=AssertionError('sudo interdit')):
-            self.prepare()
-            os.chdir(self.root)
-            cb.merge(self.task)
-        self.assertEqual(self.git(self.root, 'rev-parse', 'HEAD'), head)
-
-    def test_protected_process_outside_worktree_allows_check_and_preserves_stdout(self):
-        proc = self.protected_process()
-        output, errors = io.StringIO(), io.StringIO()
-        result = subprocess.CompletedProcess([], 0, str(self.main) + '\n', '')
-        with patch.object(removal, 'run', return_value=result) as read, \
-                contextlib.redirect_stdout(output), contextlib.redirect_stderr(errors):
-            cb.idle(self.root)
-        read.assert_called_once_with(['sudo', 'readlink', '-e', '--', proc / 'cwd'], capture=True, check=False)
-        self.assertEqual(output.getvalue(), '')
-        self.assertIn('2265 protégé', errors.getvalue())
-
-    def test_protected_process_in_worktree_still_blocks_before_pull(self):
-        self.protected_process()
-        result = subprocess.CompletedProcess([], 0, str(self.root) + '\n', '')
-        with patch.object(removal, 'run', return_value=result), patch.object(cb, 'run') as run:
-            with self.assertRaisesRegex(common.ToolError, 'Commande active.*sleep'):
-                cb.prepare(self.task)
-            run.assert_not_called()
-
-    def test_failed_privileged_process_check_blocks_before_pull(self):
-        self.protected_process()
-        result = subprocess.CompletedProcess([], 1, '', 'sudo refusé')
-        with patch.object(removal, 'run', return_value=result), patch.object(cb, 'run') as run:
-            with self.assertRaisesRegex(common.ToolError, 'sudo refusé'):
-                cb.prepare(self.task)
-            run.assert_not_called()
-
-    def test_local_switch_refuses_active_runtime_before_checkout(self):
-        task = '5678_sans_worktree'
-        self.git(self.main, 'branch', 'feature/' + task)
-        with patch.object(cb, 'idle', side_effect=common.ToolError('Conteneur actif')), patch.object(cb, 'run') as run:
-            with self.assertRaisesRegex(common.ToolError, 'Conteneur actif'):
-                cb.select(task)
-            run.assert_not_called()
-        self.assertEqual(self.git(self.main, 'branch', '--show-current'), 'master')
 
     def test_git_operation_refused_with_clean_index(self):
         marker = Path(self.git(self.root, 'rev-parse', '--path-format=absolute', '--git-path', 'CHERRY_PICK_HEAD'))
@@ -289,102 +231,27 @@ class ChangeBranchTests(unittest.TestCase):
         self.assertEqual((self.main / 'tracked.txt').read_text(), 'unfinished main\n')
         self.assertEqual(self.git(self.main, 'branch', '--show-current'), 'master')
 
-    def test_select_local_branch_without_worktree_and_home(self):
-        task = '5678_sans_worktree'
+
+    def remote_only_branch(self):
+        task = '5678_remote_only'
         branch = 'feature/' + task
-        self.git(self.main, 'branch', branch)
-        before = self.git(self.main, 'worktree', 'list', '--porcelain')
-        with contextlib.redirect_stdout(io.StringIO()) as output:
-            cb.select(task)
-        self.assertEqual(output.getvalue().strip(), str(self.main))
-        self.assertEqual(self.git(self.main, 'branch', '--show-current'), branch)
-        self.assertEqual(self.git(self.root, 'branch', '--show-current'), self.branch)
-        self.assertEqual(len(common.worktrees()), 2)
-        with contextlib.redirect_stdout(io.StringIO()):
-            cb.home()
-        self.assertEqual(self.git(self.main, 'branch', '--show-current'), 'master')
-        self.assertEqual(self.git(self.main, 'worktree', 'list', '--porcelain'), before)
+        # Publier depuis le worktree de fixture sans creer la branche dans main.
+        self.git(self.root, 'commit', '--allow-empty', '-qm', 'remote task')
+        sha = self.git(self.root, 'rev-parse', 'HEAD')
+        self.git(self.root, 'push', '-q', 'origin', 'HEAD:refs/heads/' + branch)
+        self.git(self.main, 'update-ref', '-d', 'refs/remotes/origin/' + branch)
+        return task, branch, sha
 
-    def test_local_switch_refuses_dirty_and_operation_before_checkout(self):
-        task = '5678_sans_worktree'
-        self.git(self.main, 'branch', 'feature/' + task)
-        for kind in ('unstaged', 'staged', 'untracked', 'operation'):
-            with self.subTest(kind=kind):
-                path = self.main / ('new.txt' if kind == 'untracked' else 'tracked.txt')
-                marker = self.main / '.git/CHERRY_PICK_HEAD'
-                if kind == 'operation':
-                    marker.write_text(self.git(self.main, 'rev-parse', 'HEAD'))
-                else:
-                    path.write_text('local work\n')
-                    if kind == 'staged':
-                        self.git(self.main, 'add', 'tracked.txt')
-                with patch.object(cb, 'run') as run, self.assertRaises(common.ToolError):
-                    cb.select(task)
-                run.assert_not_called()
-                self.assertEqual(self.git(self.main, 'branch', '--show-current'), 'master')
-                if kind == 'operation':
-                    marker.unlink()
-                elif kind == 'untracked':
-                    path.unlink()
-                else:
-                    self.assertEqual(path.read_text(), 'local work\n')
-                    self.git(self.main, 'restore', '--source=HEAD', '--staged', '--worktree', 'tracked.txt')
-        with self.assertRaisesRegex(common.ToolError, 'Branche locale absente'):
-            cb.select('9999_missing')
 
-    def test_local_switch_updates_base_and_merges_again_from_current_task(self):
-        task = '5678_sans_worktree'
-        branch = 'feature/' + task
-        self.git(self.main, 'checkout', '-qb', branch)
-        (self.main / 'task.txt').write_text('task\n')
-        self.git(self.main, 'add', 'task.txt')
-        self.git(self.main, 'commit', '-qm', 'task')
-        task_head = self.git(self.main, 'rev-parse', 'HEAD')
-        upstream_head = self.upstream()
-        with contextlib.redirect_stdout(io.StringIO()) as output:
-            cb.select(task)
-        self.assertEqual(output.getvalue().strip(), str(self.main))
-        self.assertEqual(self.git(self.main, 'branch', '--show-current'), branch)
-        self.assertEqual(self.git(self.main, 'rev-parse', 'master'), upstream_head)
-        self.git(self.main, 'merge-base', '--is-ancestor', upstream_head, 'HEAD')
-        self.git(self.main, 'merge-base', '--is-ancestor', task_head, 'HEAD')
-        self.assertEqual((self.main / 'task.txt').read_text(), 'task\n')
 
-    def test_local_pull_failure_stops_on_base_without_merging(self):
-        task = '5678_sans_worktree'
-        branch = 'feature/' + task
-        self.git(self.main, 'checkout', '-qb', branch)
-        old = self.git(self.main, 'rev-parse', branch)
-        self.git(self.main, 'remote', 'remove', 'origin')
-        with self.assertRaises(common.ToolError):
-            cb.select(task)
-        self.assertEqual(self.git(self.main, 'branch', '--show-current'), 'master')
-        self.assertEqual(self.git(self.main, 'rev-parse', branch), old)
-        self.assertEqual(self.git(self.main, 'status', '--porcelain'), '')
 
-    def test_local_divergent_base_refuses_before_target_checkout(self):
-        task = '5678_sans_worktree'
-        branch = 'feature/' + task
-        self.git(self.main, 'branch', branch)
-        (self.main / 'base-only.txt').write_text('local base\n')
-        self.git(self.main, 'add', 'base-only.txt')
-        self.git(self.main, 'commit', '-qm', 'local base')
-        old = self.git(self.main, 'rev-parse', branch)
-        self.upstream()
-        with self.assertRaises(common.ToolError):
-            cb.select(task)
-        self.assertEqual(self.git(self.main, 'branch', '--show-current'), 'master')
-        self.assertEqual(self.git(self.main, 'rev-parse', branch), old)
 
-    def test_local_changes_during_pull_prevent_checkout(self):
-        task = '5678_sans_worktree'
-        self.git(self.main, 'branch', 'feature/' + task)
-        def mutate(*args, **kwargs):
-            (self.main / 'tracked.txt').write_text('new local work\n')
-        with patch.object(cb, 'run', side_effect=mutate), self.assertRaisesRegex(common.ToolError, 'non committés'):
-            cb.select(task)
-        self.assertEqual(self.git(self.main, 'branch', '--show-current'), 'master')
-        self.assertEqual((self.main / 'tracked.txt').read_text(), 'new local work\n')
+
+
+
+
+
+
 
     def test_select_existing_worktree_leaves_prepare_in_charge(self):
         for source in (self.main, self.root):
@@ -394,74 +261,9 @@ class ChangeBranchTests(unittest.TestCase):
             self.assertEqual(output.getvalue(), '')
             run.assert_not_called()
 
-    def test_select_from_task_worktree(self):
-        task = '5678_sans_worktree'
-        self.git(self.main, 'branch', 'feature/' + task)
-        head = self.upstream()
-        os.chdir(self.root)
-        with contextlib.redirect_stdout(io.StringIO()) as output:
-            cb.select(task)
-        self.assertEqual(output.getvalue().strip(), str(self.root))
-        self.assertEqual(self.git(self.root, 'branch', '--show-current'), 'feature/' + task)
-        self.assertEqual(self.git(self.main, 'branch', '--show-current'), 'master')
-        self.assertEqual(self.git(self.main, 'rev-parse', 'HEAD'), head)
-        self.assertEqual(self.git(self.root, 'rev-parse', 'HEAD'), head)
 
-    def test_local_switch_from_worktree_refuses_dirty_main(self):
-        task = '5678_sans_worktree'
-        self.git(self.main, 'branch', 'feature/' + task)
-        (self.main / 'tracked.txt').write_text('unfinished main\n')
-        os.chdir(self.root)
-        with patch.object(cb, 'run') as run, self.assertRaisesRegex(common.ToolError, 'non committés'):
-            cb.select(task)
-        run.assert_not_called()
-        self.assertEqual(self.git(self.root, 'branch', '--show-current'), self.branch)
 
-    def test_shell_local_success_updates_base_and_keeps_caller_directory(self):
-        task = '5678_sans_worktree'
-        branch = 'feature/' + task
-        self.git(self.main, 'branch', branch)
-        head = self.upstream()
-        binaries = Path(self.temp.name) / 'bin'
-        binaries.mkdir()
-        (binaries / 'docker').write_text('#!/bin/sh\nexit 0\n')
-        (binaries / 'docker').chmod(0o755)
-        (binaries / 'sitecustomize.py').write_text("from pathlib import Path\noriginal=Path.iterdir\nPath.iterdir=lambda self: iter(()) if str(self)=='/proc' else original(self)\n")
-        env = dict(os.environ, PYTHONPATH=str(binaries), WT_MAIN_ROOT=str(self.main),
-                   PATH=str(binaries) + ':' + os.environ['PATH'])
-        script = 'source "$1/worktree_shell.sh"; change_branch.sh "$2"; result=$?; printf "RESULT=%s\\nPWD=%s\\n" "$result" "$PWD"'
-        result = subprocess.run(['bash', '--noprofile', '--norc', '-c', script, 'test', str(TOOLS), task],
-                                cwd=self.main, env=env, text=True, capture_output=True, timeout=15)
-        self.assertIn('RESULT=0\nPWD=' + str(self.main), result.stdout, result.stderr)
-        self.assertEqual(self.git(self.main, 'branch', '--show-current'), branch)
-        self.assertEqual(self.git(self.main, 'rev-parse', 'master'), head)
-        self.assertEqual(self.git(self.main, 'rev-parse', 'HEAD'), head)
 
-    def test_shell_switch_without_worktree_updates_and_preserves_conflict(self):
-        task = '5678_sans_worktree'
-        branch = 'feature/' + task
-        self.git(self.main, 'branch', branch)
-        self.git(self.main, 'checkout', branch)
-        (self.main / 'tracked.txt').write_text('task conflict\n')
-        self.git(self.main, 'add', 'tracked.txt')
-        self.git(self.main, 'commit', '-qm', 'task conflict')
-        self.git(self.main, 'checkout', 'master')
-        head = self.upstream()
-        binaries = Path(self.temp.name) / 'bin'
-        binaries.mkdir()
-        docker = binaries / 'docker'
-        docker.write_text('#!/bin/sh\nexit 0\n')
-        docker.chmod(0o755)
-        (binaries / 'sitecustomize.py').write_text("from pathlib import Path\noriginal=Path.iterdir\ndef isolated(self):\n    return iter(()) if str(self)=='/proc' else original(self)\nPath.iterdir=isolated\n")
-        env = dict(os.environ, PYTHONPATH=str(binaries), WT_MAIN_ROOT=str(self.main), PATH=str(binaries)+':'+os.environ['PATH'])
-        script = 'source "$1/worktree_shell.sh"; change_branch.sh "$2"; result=$?; printf "RESULT=%s\\nPWD=%s\\n" "$result" "$PWD"'
-        result = subprocess.run(['bash', '--noprofile', '--norc', '-c', script, 'test', str(TOOLS), task], cwd=self.main, env=env, text=True, capture_output=True, timeout=15)
-        self.assertIn('RESULT=1\nPWD='+str(self.main), result.stdout, result.stderr)
-        self.assertIn('Fusion interrompue', result.stderr)
-        self.assertEqual(self.git(self.main, 'branch', '--show-current'), branch)
-        self.assertEqual(self.git(self.main, 'rev-parse', 'master'), head)
-        self.assertIn('UU tracked.txt', self.git(self.main, 'status', '--porcelain'))
-        self.assertEqual(len(common.worktrees()), 2)
 
     def test_missing_worktree_and_wrong_main_branch_refuse_before_pull(self):
         with patch.object(cb, 'run') as run:
@@ -472,6 +274,95 @@ class ChangeBranchTests(unittest.TestCase):
                 cb.prepare(self.task)
             run.assert_not_called()
             self.assertEqual(self.git(self.main, 'branch', '--show-current'), 'other')
+
+    def select_and_update(self, task):
+        with contextlib.redirect_stdout(io.StringIO()) as output:
+            cb.select(task)
+        self.assertEqual(output.getvalue(), '')
+        with contextlib.redirect_stdout(io.StringIO()) as output:
+            cb.prepare(task)
+        root = Path(output.getvalue().strip())
+        os.chdir(root)
+        cb.merge(task)
+        return root
+
+    def test_local_branch_gets_dedicated_worktree_and_master_merge(self):
+        task = '5678_parallel'
+        branch = 'feature/' + task
+        self.git(self.main, 'branch', branch)
+        head = self.upstream()
+        root = self.select_and_update(task)
+        self.assertNotEqual(root, self.main)
+        self.assertNotEqual(root, self.root)
+        self.assertEqual(self.git(self.main, 'branch', '--show-current'), 'master')
+        self.assertEqual(self.git(root, 'branch', '--show-current'), branch)
+        self.git(root, 'merge-base', '--is-ancestor', head, 'HEAD')
+        self.assertEqual(self.git(self.root, 'branch', '--show-current'), self.branch)
+
+    def test_remote_branch_gets_tracking_worktree_without_docker(self):
+        task, branch, sha = self.remote_only_branch()
+        head = self.upstream()
+        with patch.object(runtime, 'docker', side_effect=AssertionError('Docker forbidden')):
+            root = self.select_and_update(task)
+        self.assertEqual(self.git(root, 'rev-parse', '--abbrev-ref', '@{upstream}'), 'origin/' + branch)
+        for ancestor in (sha, head):
+            self.git(root, 'merge-base', '--is-ancestor', ancestor, 'HEAD')
+        self.assertEqual(self.git(self.main, 'branch', '--show-current'), 'master')
+
+    def test_branch_in_main_is_released_before_attaching_worktree(self):
+        task = '5678_in_main'
+        branch = 'feature/' + task
+        self.git(self.main, 'checkout', '-qb', branch)
+        root = self.select_and_update(task)
+        self.assertNotEqual(root, self.main)
+        self.assertEqual(self.git(self.main, 'branch', '--show-current'), 'master')
+        self.assertEqual(self.git(root, 'branch', '--show-current'), branch)
+
+    def test_dirty_source_refuses_worktree_creation(self):
+        task = '5678_dirty'
+        self.git(self.main, 'branch', 'feature/' + task)
+        (self.main / 'tracked.txt').write_text('unfinished\n')
+        before = self.git(self.main, 'worktree', 'list', '--porcelain')
+        with self.assertRaisesRegex(common.ToolError, 'non committés'):
+            cb.select(task)
+        self.assertEqual(self.git(self.main, 'worktree', 'list', '--porcelain'), before)
+
+    def test_remote_lookup_failure_does_not_create_worktree(self):
+        self.git(self.main, 'remote', 'set-url', 'origin', str(self.remote / 'missing'))
+        before = self.git(self.main, 'worktree', 'list', '--porcelain')
+        with self.assertRaisesRegex(common.ToolError, 'Impossible de vérifier'):
+            cb.select('5678_missing')
+        self.assertEqual(self.git(self.main, 'worktree', 'list', '--porcelain'), before)
+
+    def test_existing_worktree_is_reused_without_duplicate(self):
+        before = self.git(self.main, 'worktree', 'list', '--porcelain')
+        root = self.select_and_update(self.task)
+        self.assertEqual(root, self.root)
+        self.assertEqual(self.git(self.main, 'worktree', 'list', '--porcelain'), before)
+
+    def test_shell_enters_new_worktree_and_preserves_main(self):
+        task, branch, sha = self.remote_only_branch()
+        env = dict(os.environ, WT_MAIN_ROOT=str(self.main))
+        script = 'source "$1/worktree_shell.sh"; change_branch.sh "$2"; result=$?; printf "RESULT=%s\\nPWD=%s\\n" "$result" "$PWD"'
+        result = subprocess.run(['bash', '--noprofile', '--norc', '-c', script, 'test', str(TOOLS), task],
+                                cwd=self.main, env=env, text=True, capture_output=True, timeout=30)
+        self.assertIn('RESULT=0', result.stdout, result.stderr)
+        rows = [r for r in common.worktrees() if r.get('branch') == 'refs/heads/' + branch]
+        self.assertEqual(len(rows), 1)
+        self.assertNotEqual(Path(rows[0]['worktree']), self.main)
+        self.assertIn('PWD=' + rows[0]['worktree'], result.stdout)
+        self.assertEqual(self.git(self.main, 'branch', '--show-current'), 'master')
+
+    def test_personal_files_stay_local_when_attaching_old_branch(self):
+        task = '5678_old_branch'
+        self.git(self.main, 'branch', 'feature/' + task)
+        for name in ('sessions_codex/master.jsont', '.codex/hooks.json', 'AGENTS-pascal.md', 'AGENTS.override.md'):
+            path = self.main / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text('personal data\n')
+        self.select_and_update(task)
+        self.assertEqual(self.git(self.main, 'status', '--porcelain', '--untracked-files=all'), '')
+        self.assertEqual((self.main / 'sessions_codex/master.jsont').read_text(), 'personal data\n')
 
 
 if __name__ == '__main__':
