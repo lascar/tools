@@ -424,9 +424,7 @@ def open_command(args):
         rows = [r for r in worktrees() if r.get('branch') == 'refs/heads/' + branch]
         if rows:
             root = ensure_worktree(args.task)
-            folder = atelier.directory(root)
-            live = [role for role, _ in atelier.ROLES
-                    if atelier.alive(read_json(folder / (role + '.json'), {}))]
+            live = atelier.open_roles(root)
             if live:
                 if not args.prepare_only:
                     if not atelier.restart_failed_codex(root):
@@ -780,8 +778,7 @@ def main():
     if a.command == 'relance_codex':
         sessions.prepare(root)
         extra = a.extra[1:] if a.extra[:1] == ['--'] else a.extra
-        cmd = sessions.codex_command(root, extra, a.new_session)
-        return run(cmd, cwd=root, env=sessions.codex_environment(cmd[0])).returncode
+        return atelier.run_codex(root, extra, a.new_session)
     if a.command == 'worktree_test': return test_run(root, a.args)
     if a.command == 'put_branch_in_idea':
         dest = root / setting('BRANCH_MARKER', '.idea')

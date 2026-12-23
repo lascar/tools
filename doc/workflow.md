@@ -143,7 +143,7 @@ Son comportement dépend de l’état existant :
 - Branche absente : créer la branche et le worktree depuis la base locale.
 - Branche connue sans worktree : rattacher un nouveau worktree à cette branche.
 - Worktree fermé : préparer et ouvrir son atelier, avec actualisation habituelle.
-- Atelier déjà vivant : afficher son onglet d’agent, sans actualisation Git ni activation Docker. Si Codex s’est terminé en erreur, fermer uniquement son superviseur inactif et ouvrir une nouvelle fenêtre Codex ; les autres onglets restent ouverts et une session encore active est conservée.
+- Atelier déjà vivant : afficher son onglet d’agent, sans actualisation Git ni activation Docker. Si Codex s’est terminé, normalement ou en erreur, fermer uniquement son superviseur inactif et ouvrir une nouvelle fenêtre Codex ; les autres onglets restent ouverts et une session encore active est conservée.
 
 Le terminal de lancement garde son dossier. La fenêtre de tâche utilise son worktree pour l’agent, les services, le Bash et les notes selon les rôles configurés.
 
@@ -171,7 +171,11 @@ worktree_reach.sh t_2345_mon_ticket
 
 Les commandes explicites restent disponibles : `worktree_new.sh` exige une nouvelle branche ; `worktree_open.sh` exige une branche déjà connue. Une préparation sans fenêtre ni Docker utilise `--prepare-only` ; elle ne relance aucun onglet en échec.
 
-Dans un nouvel atelier, Codex reçoit le chemin exact `doc/<tâche>_suivi.txt`, lit ce suivi puis attend les instructions de Pascal avant d’en exécuter les étapes. Une session existante et cohérente est reprise normalement. Si le transcript est absent, illisible, lié à une autre tâche, hors du `CODEX_HOME` actif ou incohérent entre ses identifiants, Codex démarre une nouvelle session avec un message explicatif. Cette session lit le journal central et le suivi, puis attend les instructions. L’ancien transcript et le journal sont conservés ; utilise toujours `worktree_reach.sh`, sans reprise manuelle par `codex resume`. Après activation réussie du serveur, l’URL localhost du point 5 du suivi reflète le port réellement attribué et le protocole HTTP/HTTPS ; elle est réajustée si l’adresse change lors d’une activation ultérieure. Avec `--prepare-only`, cette mise à jour attend le démarrage du serveur.
+Dans un nouvel atelier, Codex reçoit le chemin exact `doc/<tâche>_suivi.txt`, lit ce suivi puis attend les instructions de Pascal avant d’en exécuter les étapes. Une session existante et cohérente, arrêtée normalement par le lanceur isolé, est reprise avec ses accès enregistrés, sans répéter `--add-dir` : cette option bloque la reprise avec Codex 0.178/0.179. Les nouvelles sessions reçoivent toujours les accès aux documents et au journal centraux. Si le transcript est absent, illisible, lié à une autre tâche, hors du `CODEX_HOME` actif, incohérent entre ses identifiants, ou sans arrêt isolé confirmé, Codex démarre une nouvelle session avec un message explicatif. Cette session lit le journal central et le suivi, puis attend les instructions. L’ancien transcript et le journal sont conservés ; utilise toujours `worktree_reach.sh`, sans reprise manuelle par `codex resume`. Après activation réussie du serveur, l’URL localhost du point 5 du suivi reflète le port réellement attribué et le protocole HTTP/HTTPS ; elle est réajustée si l’adresse change lors d’une activation ultérieure. Avec `--prepare-only`, cette mise à jour attend le démarrage du serveur.
+
+Les lancements Codex des worktrees de tâches rechargent les exports de `~/.bashrc` (Bash interactif, délai maximal de 15 secondes) et utilisent `--no-daemon`. Un jeton renouvelé est ainsi pris en compte au prochain lancement, sans réutiliser l’environnement du serveur partagé. Les secrets ne sont ni affichés ni écrits dans le registre. Une session encore active reste ouverte.
+
+Pour relancer un Codex arrêté dans un autre terminal, place ce terminal dans le worktree puis lance `doc/tools/relance_codex.sh`. Le terminal actuel est associé au worktree : `worktree_switch.sh` et `worktree_reach.sh` le retrouvent même si la conversation a changé ou si l’ancien onglet est fermé. Un Codex lancé directement depuis ce même répertoire est aussi détecté. La bascule utilise GNOME Terminal et ne crée pas de doublon.
 
 ## 4. Traiter les modifications lors d’une ouverture
 
@@ -204,7 +208,7 @@ Pour revenir à l’affichage du terminal principal :
 worktree_reach.sh
 ```
 
-`worktree_switch.sh` propose sans argument un menu des worktrees dont l’onglet Codex est ouvert et du terminal principal disponible. Choisis un numéro pour afficher son terminal ; Entrée, 0 ou q annule. Avec un nom de tâche, il affiche directement son terminal existant. Il ne crée pas de fenêtre. Si le terminal principal n’est pas retrouvé, ouvre un terminal dans le dépôt principal. Un atelier partiellement ouvert doit être fermé avant d’être rouvert.
+`worktree_switch.sh` propose sans argument un menu des worktrees dont l’onglet Codex est ouvert et du terminal principal disponible. Choisis un numéro pour afficher son terminal ; Entrée, 0 ou q annule. Avec un nom de tâche, il affiche directement son terminal existant. Il ne crée pas de fenêtre. Si le terminal principal n’est pas retrouvé, ouvre un terminal dans le dépôt principal. Un Codex arrêté peut être rouvert seul avec `worktree_reach.sh`, sans fermer les autres onglets. Un Codex relancé dans un autre terminal est proposé dans le menu, même sans l’ancien superviseur.
 
 ## 6. Faire une modification rapide sans atelier complet
 

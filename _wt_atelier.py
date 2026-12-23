@@ -34,30 +34,138 @@ def directory(root):
     return STATE / 'ateliers' / key(root)
 
 
+def codex_process(root):
+    """Retrouver l'agent du worktree, indépendamment de sa conversation."""
+    folder = directory(root)
+    record = read_json(folder / 'codex-session.json', {})
+    if (record.get('worktree') == str(root) and alive(record) and
+            (record.get('status') == 'starting' or
+             (record.get('status') == 'running' and alive(record, 'child_')))):
+        return record
+    state = read_json(folder / 'atelier.json', {})
+    record = read_json(folder / 'codex.json', {})
+    if (state.get('generation') and record.get('worktree') == str(root) and record.get('role') == 'codex' and
+            record.get('generation') == state.get('generation') and
+            record.get('status') != 'closed' and alive(record) and alive(record, 'child_')):
+        return record
+    # Une CLI lancée directement dans un autre terminal n'a pas notre registre.
+    # Ne retenir que le vrai exécutable interactif, dans le répertoire exact :
+    # les serveurs partagés, exec, hooks et autres worktrees sont exclus.
+    candidates = []
+    for proc in Path('/proc').iterdir():
+        if not proc.name.isdigit():
+            continue
+        try:
+            pid = int(proc.name)
+            if proc.joinpath('exe').resolve(strict=True).name != 'codex':
+                continue
+            if proc.joinpath('cwd').resolve(strict=True) != root:
+                continue
+            args = [os.fsdecode(x) for x in proc.joinpath('cmdline').read_bytes().split(b'\0') if x]
+            if any(x in args[1:] for x in ('app-server', 'exec', 'exec-server', 'review',
+                                          'mcp', 'doctor', 'sandbox', 'login', 'logout')):
+                continue
+            record = {'pid': pid, 'start': identity(pid), 'worktree': str(root),
+                      'role': 'codex', 'status': 'running', 'discovered': True}
+            if record['start'] and alive(record):
+                candidates.append(record)
+        except (FileNotFoundError, ProcessLookupError, PermissionError):
+            continue
+    return max(candidates, key=lambda r: int(r['start'])) if candidates else None
+
+
+def run_codex(root, extra=(), new=False, on_start=None):
+    """Enregistrer aussi les relances dans un terminal autre que l'atelier."""
+    root, branch, _ = context(root, task=True)
+    folder = directory(root)
+    # Le lanceur actif garde son verrou jusqu'à la fin de Codex. Retrouver son
+    # terminal avant de tenter ce verrou ; deux vrais démarrages concurrents
+    # restent départagés par le verrou et le second contrôle ci-dessous.
+    if codex_process(root):
+        print('Codex est déjà actif pour ce worktree ; affichage de son terminal.')
+        worktree_switch(root)
+        return 0
+    with locked(folder / 'codex-launch.lock'):
+        if codex_process(root):
+            print('Codex est déjà actif pour ce worktree ; affichage de son terminal.')
+            worktree_switch(root)
+            return 0
+        args = sessions.codex_command(root, extra, new)
+        env = sessions.codex_environment(args[0])
+        alias = MAIN / setting('JOURNAL_DIR', 'sessions_codex') / (journal_task(branch) + '.jsonl')
+        previous_transcript = alias.resolve() if alias.is_file() else None
+        record = {'pid': os.getpid(), 'start': identity(os.getpid()), 'worktree': str(root),
+                  'role': 'codex', 'status': 'starting', 'isolated': True}
+        path = folder / 'codex-session.json'
+        atomic(path, record)
+        proc = None
+        interrupted = False
+        def terminate(signum, frame):
+            nonlocal interrupted
+            interrupted = True
+            if proc is not None and proc.poll() is None:
+                proc.terminate()
+        previous_term = signal.signal(signal.SIGTERM, terminate)
+        previous_int = signal.getsignal(signal.SIGINT)
+        try:
+            proc = subprocess.Popen(args, cwd=root, env=env)
+            # Ne pas transmettre SIG_IGN à l'enfant lors de son exec.
+            signal.signal(signal.SIGINT, signal.SIG_IGN)
+            record.update(child_pid=proc.pid, child_start=identity(proc.pid), status='running')
+            atomic(path, record)
+            if on_start:
+                on_start(proc)
+            if interrupted:
+                proc.terminate()
+            code = proc.wait()
+            record.update(status='finished', exit_code=code)
+            # Seule une CLI isolée terminée normalement garantit la libération
+            # du writer. Une ancienne conversation de daemon repart du journal.
+            if code == 0 and not interrupted and alias.is_file():
+                transcript = alias.resolve()
+                if 'resume' in args[1:] or transcript != previous_transcript:
+                    meta = sessions.metadata(alias)
+                    record['session_id'] = meta.get('id') or meta.get('session_id')
+            atomic(path, record)
+            return code
+        except BaseException:
+            record.update(status='error')
+            atomic(path, record)
+            if proc is not None and proc.poll() is None:
+                proc.terminate()
+                proc.wait(timeout=10)
+            raise
+        finally:
+            signal.signal(signal.SIGTERM, previous_term)
+            signal.signal(signal.SIGINT, previous_int)
+
+
 def open_roles(root):
     """Ne pas confondre un ancien état sur disque avec un onglet encore vivant."""
     folder = directory(root)
     state = read_json(folder / 'atelier.json', {})
     generation = state.get('generation')
-    if not generation:
-        return []
     roles = []
     for role, _ in ROLES:
         record = read_json(folder / (role + '.json'), {})
-        if (record.get('generation') == generation and record.get('worktree') == str(root)
+        if (generation and record.get('generation') == generation and record.get('worktree') == str(root)
                 and record.get('role') == role and record.get('status') != 'closed'
                 and record.get('start') and alive(record)):
             roles.append(role)
+    if 'codex' not in roles and codex_process(root):
+        roles.insert(0, 'codex')
     return roles
 
 
 def terminal_target(root):
     folder = directory(root)
     state = read_json(folder / 'atelier.json', {})
-    record = read_json(folder / 'codex.json', {})
-    if (not alive(record) or record.get('generation') != state.get('generation') or
-            record.get('worktree') != str(root)):
-        raise ToolError('Aucun onglet Codex ouvert pour %s.' % root.name)
+    record = codex_process(root)
+    if not record:
+        record = read_json(folder / 'codex.json', {})
+        if (not alive(record) or record.get('generation') != state.get('generation') or
+                record.get('worktree') != str(root)):
+            raise ToolError('Aucun onglet Codex ouvert pour %s.' % root.name)
     env = terminal_environment(record)
     identifier = str(uuid.UUID(env['GNOME_TERMINAL_SCREEN'].rsplit('/', 1)[-1].replace('_', '-')))
     return env['GNOME_TERMINAL_SERVICE'], identifier
@@ -156,14 +264,16 @@ def preflight():
 
 def restart_failed_codex(root):
     """Retrouver Codex apres un echec ou la disparition de son superviseur."""
+    if codex_process(root):
+        return False
     folder = directory(root)
     def failed(record):
         return (record.get('status') == 'error' or
-                (record.get('status') == 'ready' and bool(record.get('exit_code'))))
+                record.get('status') == 'ready')
     def needs_restart(record):
         # Un onglet ferme brutalement peut laisser son ancien statut running.
         # Les autres onglets vivants ne doivent pas empecher sa reouverture.
-        return bool(record) and (failed(record) or not alive(record))
+        return not record or failed(record) or not alive(record)
     if not needs_restart(read_json(folder / 'codex.json', {})):
         return False
     with locked(folder / 'atelier.lock'):
@@ -172,14 +282,14 @@ def restart_failed_codex(root):
             return False
         state = read_json(folder / 'atelier.json', {})
         generation = state.get('generation')
-        if (not generation or record.get('generation') != generation or
-                record.get('worktree') != str(root) or record.get('role') != 'codex' or
+        if (not generation or (record and (record.get('generation') != generation or
+                record.get('worktree') != str(root) or record.get('role') != 'codex')) or
                 (folder / 'close').exists()):
             raise ToolError('État de l’onglet Codex incohérent ; relance annulée.')
         preflight()
         sessions.codex_command(root)  # Valider la commande avant de fermer l'onglet termine.
         profile = terminal_profile()
-        if alive(record):
+        if record and alive(record):
             pid = record['pid']
             try:
                 descriptor = os.pidfd_open(pid)
@@ -485,8 +595,10 @@ def tab(root, role, generation):
             runtime_tab(root, role, folder, record, path)
             return
         if role == 'codex':
-            args = sessions.codex_command(root)
-            env = sessions.codex_environment(args[0])
+            def started(proc):
+                record.update(child_pid=proc.pid, child_start=identity(proc.pid), status='running')
+                atomic(path, record)
+            code = run_codex(root, on_start=started)
         else:
             args = vim_command(root, role, folder) if role == 'vim_doc' else None
             if args:
@@ -499,13 +611,14 @@ def tab(root, role, generation):
                 args = ['bash', '--rcfile', str(TOOLS / 'worktree_bashrc.sh'), '-i']
                 env['WT_SHELL_CLOSE'] = str(folder / (role + '.close'))
                 record['shell_fallback'] = True
-        proc = subprocess.Popen(args, cwd=root, env=env)
-        record.update(child_pid=proc.pid, child_start=identity(proc.pid), status='running')
-        atomic(path, record)
-        # Ctrl-C est destiné à l'application attachée, pas au superviseur de l'onglet.
-        previous = signal.signal(signal.SIGINT, signal.SIG_IGN)
-        code = proc.wait()
-        signal.signal(signal.SIGINT, previous)
+        if role != 'codex':
+            proc = subprocess.Popen(args, cwd=root, env=env)
+            record.update(child_pid=proc.pid, child_start=identity(proc.pid), status='running')
+            atomic(path, record)
+            # Ctrl-C est destiné à l'application attachée, pas au superviseur de l'onglet.
+            previous = signal.signal(signal.SIGINT, signal.SIG_IGN)
+            code = proc.wait()
+            signal.signal(signal.SIGINT, previous)
         record.update(status='ready', exit_code=code); atomic(path, record)
         print('\nApplication terminée (%s). Cet onglet sera fermé par worktree_close.sh.' % code)
         while not (folder / 'close').exists(): time.sleep(.25)
@@ -520,7 +633,7 @@ def tab(root, role, generation):
 def close_codex(root, folder, timeout=30):
     deadline = time.monotonic() + timeout
     while True:
-        record = read_json(folder / 'codex.json')
+        record = codex_process(root) or read_json(folder / 'codex.json')
         if not record:
             return
         if record.get('status') == 'starting' and alive(record):
@@ -528,14 +641,16 @@ def close_codex(root, folder, timeout=30):
                 raise ToolError('Codex démarre encore ; fermeture interrompue, relance la commande.')
             time.sleep(.2)
             continue
-        if not alive(record, 'child_'):
+        discovered = record.get('discovered')
+        if not discovered and not alive(record, 'child_'):
             return
         state = read_json(folder / 'atelier.json', {})
         if (not alive(record) or record.get('worktree') != str(root) or
-                record.get('role') != 'codex' or not record.get('generation') or
-                record.get('generation') != state.get('generation')):
+                record.get('role') != 'codex' or
+                (not record.get('isolated') and not discovered and
+                 (not record.get('generation') or record.get('generation') != state.get('generation')))):
             raise ToolError('Identité de la session Codex incohérente ; aucun signal envoyé.')
-        pid = record['child_pid']
+        pid = record['pid'] if discovered else record['child_pid']
         # Un pidfd cible le processus ouvert, même si son PID est réutilisé
         # ensuite. Ne jamais envoyer de signal global ou tuer un groupe.
         try:
@@ -543,11 +658,13 @@ def close_codex(root, folder, timeout=30):
         except ProcessLookupError:
             return
         try:
-            if not alive(record, 'child_'):
+            if not alive(record, '' if discovered else 'child_'):
                 return
             status = Path('/proc/%s/status' % pid).read_text()
             parent = next(int(line.split()[1]) for line in status.splitlines() if line.startswith('PPid:'))
-            if parent != record['pid'] or Path('/proc/%s/cwd' % pid).resolve() != root:
+            if ((not discovered and parent != record['pid']) or
+                    Path('/proc/%s/cwd' % pid).resolve() != root or
+                    (discovered and Path('/proc/%s/exe' % pid).resolve().name != 'codex')):
                 raise ToolError('Le processus Codex ne correspond plus à cet atelier ; aucun signal envoyé.')
             print('Fermeture de la session Codex de %s…' % root.name)
             signal.pidfd_send_signal(descriptor, signal.SIGTERM)

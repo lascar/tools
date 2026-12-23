@@ -1234,6 +1234,7 @@ class WorktreeTests(unittest.TestCase):
         opened.assert_called_once_with(self.root, 'http')
 
     def test_reach_switches_live_atelier_without_git_update_or_docker(self):
+        self.status_record('codex')
         with patch.object(atelier, 'alive', return_value=True), \
                 patch.object(atelier, 'worktree_switch') as switch, \
                 patch.object(cli, 'update_from_master') as update, \
@@ -1244,16 +1245,18 @@ class WorktreeTests(unittest.TestCase):
         switch.assert_called_once_with(self.root)
         for operation in (update, prepare, opened, preflight): operation.assert_not_called()
 
-    def test_reach_reports_partial_atelier_without_opening_another(self):
-        with patch.object(atelier, 'alive', side_effect=[False, True, False, False, False, False]), \
+    def test_reach_reopens_codex_for_partial_atelier_without_git_update(self):
+        self.status_record('vim')
+        with patch.object(atelier, 'restart_failed_codex', return_value=True) as restart, \
                 patch.object(atelier, 'open_atelier') as opened, \
                 patch.object(cli, 'update_from_master') as update:
-            with self.assertRaisesRegex(c.ToolError, 'Aucun onglet Codex'):
-                self.reach('1234_réglage')
+            self.reach('1234_réglage')
+        restart.assert_called_once_with(self.root)
         opened.assert_not_called()
         update.assert_not_called()
 
     def test_reach_restarts_failed_codex_instead_of_switching_to_finished_tab(self):
+        self.status_record('codex')
         with patch.object(atelier, 'alive', return_value=True), \
                 patch.object(atelier, 'restart_failed_codex', return_value=True) as restart, \
                 patch.object(atelier, 'worktree_switch') as switch, \
@@ -1265,6 +1268,7 @@ class WorktreeTests(unittest.TestCase):
         for operation in (switch, update, prepare, opened): operation.assert_not_called()
 
     def test_reach_prepare_only_does_not_restart_failed_codex(self):
+        self.status_record('codex')
         with patch.object(atelier, 'alive', return_value=True), \
                 patch.object(atelier, 'restart_failed_codex') as restart, \
                 patch.object(atelier, 'worktree_switch') as switch:
@@ -1282,8 +1286,11 @@ class WorktreeTests(unittest.TestCase):
         c.atomic(folder / 'codex.json', record)
         return child, folder, record
 
-    def test_failed_codex_restarts_only_inactive_supervisor_without_git_or_docker(self):
+    def test_stopped_codex_restarts_inactive_supervisor_without_git_or_docker(self):
         child, folder, record = self.failed_codex_supervisor()
+        # Une sortie normale doit elle aussi permettre la relance par reach.
+        record.update(exit_code=0)
+        c.atomic(folder / 'codex.json', record)
         def new_terminal(args, **kwargs):
             self.assertEqual(args[0], 'gnome-terminal')
             self.assertIn('_tab', args[-1])
@@ -1998,18 +2005,33 @@ class WorktreeTests(unittest.TestCase):
         transcript.write_text(json.dumps({'type': 'session_meta', 'payload': {
             'id': internal_id or session_id, 'cwd': str(cwd or self.root)}})+'\n')
         (self.main / 'sessions_codex/1234_réglage.jsonl').symlink_to(transcript)
+        c.atomic(atelier.directory(self.root) / 'codex-session.json', {
+            'worktree': str(self.root), 'isolated': True, 'status': 'finished',
+            'exit_code': 0, 'session_id': session_id})
         return home, session_id, transcript
 
-    def test_codex_resumes_with_worktree_and_central_write_access(self):
+    def test_codex_resumes_in_worktree_without_reconfirming_saved_directories(self):
         home, session_id, _ = self.codex_transcript()
         with patch.object(sessions.shutil, 'which', return_value='/bin/codex'), \
                 patch.dict(os.environ, CODEX_HOME=str(home)):
-            args = sessions.codex_command(self.root)
-        self.assertEqual(args[1:3], ['resume', session_id])
+            args = sessions.codex_command(self.root, extra=('--no-alt-screen',))
+        self.assertEqual(args[1:4], ['--no-daemon', 'resume', session_id])
         self.assertEqual(args[args.index('-C')+1], str(self.root))
-        self.assertEqual(args[args.index('--add-dir')+1], str(self.main / 'sessions_codex'))
-        self.assertIn(str(self.main / 'doc'), [args[i+1] for i, arg in enumerate(args) if arg == '--add-dir'])
+        self.assertNotIn('--add-dir', args)
+        self.assertIn('--no-alt-screen', args)
         self.assertNotIn('puis attends mes instructions', args[-1])
+
+    def test_codex_new_session_keeps_central_write_access_even_with_valid_transcript(self):
+        home, _, transcript = self.codex_transcript()
+        before = transcript.read_bytes()
+        with patch.object(sessions, 'codex_binary', return_value='/bin/codex'), \
+                patch.dict(os.environ, CODEX_HOME=str(home)):
+            args = sessions.codex_command(self.root, new=True)
+        self.assertNotIn('resume', args)
+        self.assertEqual([args[i+1] for i, arg in enumerate(args) if arg == '--add-dir'],
+                         [str(self.main / 'sessions_codex'), str(self.main / 'doc')])
+        self.assertIn('puis attends mes instructions', args[-1])
+        self.assertEqual(transcript.read_bytes(), before)
 
     def test_codex_metadata_id_mismatch_starts_new_session_and_preserves_history(self):
         home, session_id, transcript = self.codex_transcript(internal_id='01a1c010-84b5-7261-91e5-18a018eb9319')
@@ -2019,6 +2041,8 @@ class WorktreeTests(unittest.TestCase):
             args = sessions.codex_command(self.root)
         self.assertNotIn('resume', args)
         self.assertNotIn(session_id, args)
+        self.assertEqual([args[i+1] for i, arg in enumerate(args) if arg == '--add-dir'],
+                         [str(self.main / 'sessions_codex'), str(self.main / 'doc')])
         self.assertIn('puis attends mes instructions', args[-1])
         self.assertEqual(transcript.read_bytes(), before)
         self.assertEqual((self.main / 'sessions_codex/1234_réglage.jsonl').resolve(), transcript)
@@ -2044,6 +2068,7 @@ class WorktreeTests(unittest.TestCase):
         resolved = (self.root, 'feature/1234_réglage', '1234_réglage')
         with patch.object(sessions, 'codex_binary', return_value='/bin/codex'), \
                 patch.dict(os.environ, CODEX_HOME=str(home)), \
+                patch.object(sessions, 'codex_environment', return_value={}), \
                 patch.object(atelier, 'context', return_value=resolved), \
                 patch.object(sessions, 'context', return_value=resolved), \
                 patch.object(atelier.subprocess, 'Popen', return_value=child) as spawn:
@@ -3514,7 +3539,11 @@ class CodexResolutionTests(unittest.TestCase):
             self.assertEqual(sessions.codex_binary(), '/nvm/v24/bin/codex')
 
     def test_shell_fallback_keeps_node_bin_in_child_path(self):
-        with patch.dict(os.environ, {'PATH':'/usr/bin'}, clear=True), patch.object(sessions.shutil, 'which', side_effect=[None, '/nvm/v24/bin/codex']), patch('subprocess.run', return_value=Mock(returncode=0, stdout='/nvm/v24/bin/codex\n')):
+        with patch.dict(os.environ, {'PATH':'/usr/bin'}, clear=True), \
+                patch.object(sessions.shutil, 'which', side_effect=[None, '/nvm/v24/bin/codex']), \
+                patch('subprocess.run', side_effect=[
+                    Mock(returncode=0, stdout='/nvm/v24/bin/codex\n'),
+                    Mock(returncode=0, stdout=b'\0WORKTREE_CODEX_ENV\0PATH=/usr/bin\0')]):
             binary = sessions.codex_binary()
             self.assertEqual(sessions.codex_environment(binary)['PATH'], '/nvm/v24/bin:/usr/bin')
 

@@ -239,6 +239,23 @@ def codex_binary():
 
 def codex_environment(binary):
     env = os.environ.copy()
+    # Un terminal ouvert avant le renouvellement d'un jeton garde son ancienne
+    # valeur. Bash recharge les exports personnels sans les afficher ni les
+    # écrire dans l'état de l'atelier. Le délai borne aussi un .bashrc bloqué.
+    if (Path.home() / '.bashrc').is_file():
+        marker = b'\0WORKTREE_CODEX_ENV\0'
+        try:
+            result = subprocess.run(['bash', '-ic',
+                'printf "\\0WORKTREE_CODEX_ENV\\0"; exec env -0'],
+                capture_output=True, timeout=15)
+        except (OSError, subprocess.TimeoutExpired):
+            raise ToolError('Impossible de recharger l’environnement Bash pour Codex (délai maximal : 15 s).')
+        if result.returncode or marker not in result.stdout:
+            # La sortie de .bashrc peut contenir des secrets ; ne pas la recopier.
+            raise ToolError('Le rechargement de l’environnement Bash a échoué ; vérifie ~/.bashrc.')
+        exports = result.stdout.split(marker, 1)[1].split(b'\0')
+        env = {os.fsdecode(k): os.fsdecode(v) for item in exports if b'=' in item
+               for k, v in [item.split(b'=', 1)]}
     # Garder le dossier bin de NVM (pas la cible node_modules du lien codex) :
     # le shebang /usr/bin/env node doit trouver la version Node correspondante.
     env['PATH'] = str(Path(binary).absolute().parent) + os.pathsep + env.get('PATH', '')
@@ -279,6 +296,11 @@ def codex_resume_id(alias, root, branch):
     if not internal_ids or any(identifier != session_id for identifier in internal_ids):
         return unavailable('identifiants du fichier et des métadonnées incompatibles ; '
                            'Codex ne peut pas reprendre ce transcript')
+    previous = read_json(STATE / 'ateliers' / key(root) / 'codex-session.json', {})
+    if not (previous.get('worktree') == str(root) and previous.get('isolated') and
+            previous.get('status') == 'finished' and previous.get('exit_code') == 0 and
+            previous.get('session_id') == session_id):
+        return unavailable('ancienne session sans arrêt isolé confirmé ; reprise du journal dans une nouvelle conversation')
     return session_id
 
 
@@ -288,15 +310,23 @@ def codex_command(root, extra=(), new=False):
     if any(a in ('-C', '--cd', '--worktree') or a.startswith(('--cd=', '-C')) for a in extra):
         raise ToolError('Le répertoire Codex est fixé au worktree ; option --cd interdite ici.')
     alias = MAIN / setting('JOURNAL_DIR', 'sessions_codex') / (journal_task(branch) + '.jsonl')
-    args = [binary]
+    # Un serveur partagé conserve l'environnement de son premier lancement.
+    # Chaque worktree doit recevoir les exports rechargés pour son propre agent.
+    args = [binary, '--no-daemon']
+    extra = [a for a in extra if a != '--no-daemon']
     resuming = False
     if not new:
         session_id = codex_resume_id(alias, root, branch)
         if session_id:
             args += ['resume', session_id]
             resuming = True
-    args += ['-C', str(root), '--add-dir', str(MAIN / setting('JOURNAL_DIR', 'sessions_codex')),
-             '--add-dir', str(MAIN / setting('DOCUMENTS_DIR', 'doc')), *extra]
+    args += ['-C', str(root)]
+    if not resuming:
+        # La reprise conserve les droits enregistrés ; Codex 0.178/0.179
+        # refuse --add-dir avant de reprendre un thread (openai/codex#69148).
+        args += ['--add-dir', str(MAIN / setting('JOURNAL_DIR', 'sessions_codex')),
+                 '--add-dir', str(MAIN / setting('DOCUMENTS_DIR', 'doc'))]
+    args += extra
     args += [setting('AGENT_INSTRUCTIONS', 'Lis AGENTS.md.') + ' Reprends le journal central ' +
              str(MAIN / setting('JOURNAL_DIR', 'sessions_codex') / (journal_task(branch) + '.jsont')) +
              ' et tiens-le à jour. Écris les documents exclusivement dans ' +
